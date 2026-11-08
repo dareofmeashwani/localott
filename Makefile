@@ -7,7 +7,15 @@ setup: setup-backend setup-frontend setup-aria2
 
 setup-backend:
 	@echo "=== Backend setup ==="
-	cd backend && python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
+	cd backend && \
+	if [ -x .venv/bin/python ] && .venv/bin/python -c "import sys" >/dev/null 2>&1; then \
+		echo "Reusing existing backend virtualenv"; \
+	else \
+		echo "Recreating backend virtualenv"; \
+		rm -rf .venv; \
+		python3 -m venv .venv; \
+	fi && \
+	.venv/bin/python -m pip install -q -r requirements.txt
 	@[ -f backend/.env ] || cp backend/.env.example backend/.env && echo "Created backend/.env — set VIDEO_PATHS before running"
 
 setup-frontend:
