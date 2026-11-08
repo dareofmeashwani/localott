@@ -1,8 +1,8 @@
-.PHONY: setup setup-backend setup-frontend start backend frontend install clean
+.PHONY: setup setup-backend setup-frontend setup-aria2 start backend frontend install clean
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
-setup: setup-backend setup-frontend
+setup: setup-backend setup-frontend setup-aria2
 	@echo "\nSetup complete. Run: make start"
 
 setup-backend:
@@ -13,6 +13,23 @@ setup-backend:
 setup-frontend:
 	@echo "=== Frontend setup ==="
 	cd frontend && npm install
+
+setup-aria2:
+	@echo "=== aria2c setup (torrent support) ==="
+	@if command -v aria2c >/dev/null 2>&1; then \
+		echo "aria2c already installed: $$(aria2c --version | head -1)"; \
+	elif [ "$$(uname)" = "Darwin" ]; then \
+		echo "Installing aria2c via Homebrew..."; \
+		brew install aria2; \
+	elif [ "$$(uname)" = "Linux" ]; then \
+		echo "Installing aria2c via apt..."; \
+		sudo apt-get install -y aria2; \
+	else \
+		echo "WARNING: Could not install aria2c automatically."; \
+		echo "  macOS:  brew install aria2"; \
+		echo "  Linux:  sudo apt install aria2"; \
+		echo "  Windows: https://github.com/aria2/aria2/releases"; \
+	fi
 
 # ── Run ───────────────────────────────────────────────────────────────────────
 

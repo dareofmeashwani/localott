@@ -40,3 +40,15 @@ def set_paths(paths: list[str]) -> None:
         data = _read()
         data["video_paths"] = paths
         _write(data)
+
+
+def get_yt_cookies() -> dict:
+    with _lock:
+        return _read().get("yt_cookies", {"browser": "", "file": ""})
+
+
+def set_yt_cookies(browser: str, file: str) -> None:
+    with _lock:
+        data = _read()
+        data["yt_cookies"] = {"browser": browser, "file": file}
+        _write(data)

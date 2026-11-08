@@ -490,6 +490,13 @@
   box-shadow: 0 0 0 3px rgba(139,92,246,0.15);
 }
 .dlInput::placeholder { color: var(--text3); }
+.dlTextarea {
+  resize: vertical;
+  min-height: 72px;
+  line-height: 1.5;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 0.82rem;
+}
 .dlHint {
   font-size: 0.78rem;
   color: var(--text3);

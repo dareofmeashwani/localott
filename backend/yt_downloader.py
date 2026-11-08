@@ -363,12 +363,26 @@ def _make_sub(entry: dict) -> dict:
 
 # ── info fetch ────────────────────────────────────────────────────────────────
 
+def _cookie_args() -> list[str]:
+    """Return yt-dlp cookie flags based on saved settings, or empty list."""
+    try:
+        import storage as _storage
+        ck = _storage.get_yt_cookies()
+        if ck.get("file"):
+            return ["--cookies", ck["file"]]
+        if ck.get("browser"):
+            return ["--cookies-from-browser", ck["browser"]]
+    except Exception:
+        pass
+    return []
+
+
 def _fetch_info(ytdlp: str, url: str) -> dict | None:
     """Return video/playlist metadata dict.  Never downloads anything."""
     try:
         r = subprocess.run(
             [ytdlp, "--flat-playlist", "--dump-single-json", "--no-warnings",
-             "--no-check-certificate", url],
+             "--no-check-certificate"] + _cookie_args() + [url],
             capture_output=True, text=True, timeout=45,
         )
         if r.returncode != 0 or not r.stdout.strip():
@@ -394,16 +408,17 @@ def _download_one(ytdlp: str, parent: dict, sub: dict, url: str,
         ytdlp,
         "--no-playlist",
         "--no-check-certificate",
-        "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        # Broader format chain: mp4+m4a preferred, any merge accepted, plain best fallback
+        "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
         "--merge-output-format", "mp4",
         "-o", str(dest_dir / "%(title)s.%(ext)s"),
         "--newline",
-        "--no-warnings",
+        # NOTE: --no-warnings removed so ERROR lines reach us for diagnostics
         "--no-color",
         "--retries", "3",
         "--fragment-retries", "3",
-        url,
-    ]
+        "--extractor-retries", "3",
+    ] + _cookie_args() + [url]
 
     try:
         proc = subprocess.Popen(
@@ -414,14 +429,20 @@ def _download_one(ytdlp: str, parent: dict, sub: dict, url: str,
             _active_proc = proc
             _active_id   = parent["id"]
 
+        error_lines: list[str] = []
+
         for line in proc.stdout:
             if parent.get("cancelled"):
                 proc.kill()
                 sub["status"] = "cancelled"
                 _clear_active()
                 return
-            _parse_line(line.strip(), sub)
+            stripped = line.strip()
+            _parse_line(stripped, sub)
             _sync_parent(parent)
+            if stripped.startswith("ERROR:"):
+                error_lines.append(stripped)
+                print(f"[yt-dlp] {stripped}", flush=True)
 
         proc.wait()
         _clear_active()
@@ -440,8 +461,14 @@ def _download_one(ytdlp: str, parent: dict, sub: dict, url: str,
                        video_id=vid_id)
             parent["done_count"] = parent.get("done_count", 0) + 1
         else:
-            sub.update(status="error",
-                       error=f"yt-dlp exited with code {proc.returncode}")
+            err_msg = f"yt-dlp exited with code {proc.returncode}"
+            if error_lines:
+                # Use the first ERROR: line; strip verbose "[extractor] id: " prefix
+                raw = error_lines[0]
+                clean = re.sub(r'^ERROR:\s*(\[[\w:]+\]\s*)?([\w_\-]{4,30}:\s*)?', '', raw).strip()
+                err_msg = clean or raw
+            print(f"[yt-dlp] FAILED {url!r}: {err_msg}", flush=True)
+            sub.update(status="error", error=err_msg)
             parent["failed_count"] = parent.get("failed_count", 0) + 1
 
         _sync_parent(parent)

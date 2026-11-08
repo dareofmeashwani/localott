@@ -1,0 +1,404 @@
+"""
+Torrent downloader using aria2c JSON-RPC.
+
+Supports:
+  • Magnet URIs  (magnet:?xt=...)
+  • .torrent file paths
+
+aria2c is launched as a local daemon on first use.
+Progress is polled from the RPC endpoint every 2 seconds.
+Requires: aria2c — install with `brew install aria2` or `apt install aria2`.
+"""
+import base64
+import json
+import shutil
+import threading
+import time
+import uuid
+import urllib.parse
+import urllib.request
+import urllib.error
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+_DOWNLOADS_DIR = Path(__file__).parent / "downloads" / "torrents"
+_STORE = Path(__file__).parent / "data" / "downloads_torrent.json"
+
+_RPC_PORT = 6880
+_RPC_URL = f"http://127.0.0.1:{_RPC_PORT}/jsonrpc"
+
+_queue: list[dict] = []
+_lock = threading.Lock()
+_aria2_lock = threading.Lock()
+_aria2_proc: subprocess.Popen | None = None
+_poll_thread: threading.Thread | None = None
+_poll_lock = threading.Lock()
+
+
+# ── persistence ───────────────────────────────────────────────────────────────
+
+def _save() -> None:
+    with _lock:
+        snapshot = list(_queue)
+    try:
+        _STORE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _STORE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+        tmp.replace(_STORE)
+    except Exception as e:
+        print(f"[torrent] save failed: {e}")
+
+
+def _load() -> None:
+    global _queue
+    if not _STORE.exists():
+        return
+    try:
+        data = json.loads(_STORE.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            return
+        for item in data:
+            if item.get("status") in ("downloading", "queued", "metadata"):
+                item["status"] = "error"
+                item["error"] = "Interrupted (server restarted)"
+                item["gid"] = None
+        _queue = data
+    except Exception as e:
+        print(f"[torrent] load failed: {e}")
+
+
+_load()
+
+
+# ── public API ────────────────────────────────────────────────────────────────
+
+def add(url: str) -> dict:
+    """Queue a magnet URI or .torrent file path for download."""
+    item: dict = {
+        "id":               "tr_" + str(uuid.uuid4())[:8],
+        "source":           "torrent",
+        "url":              url,
+        "title":            _extract_title(url),
+        "type":             "torrent",
+        "status":           "queued",
+        "progress":         0,
+        "size_total":       0,
+        "size_done":        0,
+        "speed_bps":        0,
+        "upload_speed_bps": 0,
+        "seeds":            0,
+        "peers":            0,
+        "eta_seconds":      None,
+        "files":            [],
+        "error":            None,
+        "added_at":         datetime.now().isoformat(),
+        "completed_at":     None,
+        "cancelled":        False,
+        "gid":              None,
+    }
+    with _lock:
+        _queue.append(item)
+    _save()
+    _ensure_poller()
+    return item
+
+
+def get_all() -> list[dict]:
+    with _lock:
+        return list(_queue)
+
+
+def remove(item_id: str) -> bool:
+    with _lock:
+        for i, item in enumerate(_queue):
+            if item["id"] == item_id:
+                gid = item.get("gid")
+                _queue.pop(i)
+                break
+        else:
+            return False
+    if gid:
+        try:
+            _rpc("aria2.forceRemove", [gid])
+        except Exception:
+            pass
+    _save()
+    return True
+
+
+def retry(item_id: str) -> bool:
+    with _lock:
+        for item in _queue:
+            if item["id"] == item_id and item.get("status") == "error":
+                item.update(
+                    status="queued",
+                    error=None,
+                    cancelled=False,
+                    progress=0,
+                    speed_bps=0,
+                    upload_speed_bps=0,
+                    seeds=0,
+                    peers=0,
+                    eta_seconds=None,
+                    gid=None,
+                    completed_at=None,
+                )
+                break
+        else:
+            return False
+    _save()
+    _ensure_poller()
+    return True
+
+
+def shutdown() -> None:
+    """Terminate the aria2c daemon. Called on server shutdown."""
+    global _aria2_proc
+    with _aria2_lock:
+        proc = _aria2_proc
+        _aria2_proc = None
+    if proc and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+# ── aria2c RPC ────────────────────────────────────────────────────────────────
+
+def _rpc(method: str, params: list | None = None):
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id":      "vk",
+        "method":  method,
+        "params":  params or [],
+    }).encode()
+    req = urllib.request.Request(
+        _RPC_URL, data=payload,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        data = json.loads(resp.read())
+    if "error" in data:
+        raise RuntimeError(f"aria2c: {data['error'].get('message', data['error'])}")
+    return data["result"]
+
+
+def _find_aria2c() -> str | None:
+    return shutil.which("aria2c")
+
+
+def _ensure_aria2c() -> bool:
+    """Start aria2c daemon if not running. Returns True when RPC is ready."""
+    global _aria2_proc
+
+    with _aria2_lock:
+        if _aria2_proc and _aria2_proc.poll() is None:
+            # Already running — verify RPC is up
+            try:
+                _rpc("aria2.getVersion")
+                return True
+            except Exception:
+                pass  # fell through: restart below
+
+        aria2c = _find_aria2c()
+        if not aria2c:
+            return False
+
+        _DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+        _aria2_proc = subprocess.Popen(
+            [
+                aria2c,
+                "--no-conf",
+                "--enable-rpc=true",
+                f"--rpc-listen-port={_RPC_PORT}",
+                "--rpc-listen-all=false",
+                f"--dir={_DOWNLOADS_DIR}",
+                "--seed-time=0",
+                "--bt-save-metadata=false",
+                "--daemon=false",
+                "--quiet=true",
+                "--allow-overwrite=true",
+                "--auto-file-renaming=false",
+                "--max-concurrent-downloads=5",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    # Wait up to 4 s for RPC to become available (outside _aria2_lock)
+    for _ in range(40):
+        time.sleep(0.1)
+        try:
+            _rpc("aria2.getVersion")
+            print(f"[torrent] aria2c started (port {_RPC_PORT})")
+            return True
+        except Exception:
+            pass
+
+    print("[torrent] aria2c did not start in time")
+    return False
+
+
+def _submit_item(item: dict) -> None:
+    """Add a queued item to aria2c and record its GID."""
+    url = item["url"]
+    opts = {"dir": str(_DOWNLOADS_DIR), "seed-time": "0"}
+    try:
+        if url.startswith("magnet:"):
+            gid = _rpc("aria2.addUri", [[url], opts])
+        else:
+            path = Path(url)
+            if not path.exists():
+                raise FileNotFoundError(f"Torrent file not found: {path}")
+            content = path.read_bytes()
+            gid = _rpc("aria2.addTorrent", [base64.b64encode(content).decode(), [], opts])
+
+        with _lock:
+            for i in _queue:
+                if i["id"] == item["id"]:
+                    i["gid"] = gid
+                    i["status"] = "metadata"
+                    break
+
+    except Exception as e:
+        with _lock:
+            for i in _queue:
+                if i["id"] == item["id"]:
+                    i.update(status="error", error=str(e))
+                    break
+        _save()
+
+
+def _apply_status(item_id: str, st: dict) -> bool:
+    """Update queue item from an aria2c status dict. Returns True if terminal."""
+    aria_st = st.get("status", "")
+    total   = int(st.get("totalLength",       0))
+    done    = int(st.get("completedLength",    0))
+    speed   = int(st.get("downloadSpeed",      0))
+    upload  = int(st.get("uploadSpeed",        0))
+    seeds   = int(st.get("numSeeders",         0))
+    conns   = int(st.get("connections",        0))
+    eta     = int((total - done) / speed) if speed > 0 and total > done else None
+    pct     = round(done / total * 100) if total > 0 else 0
+    name    = ((st.get("bittorrent") or {}).get("info") or {}).get("name")
+    files   = [
+        {"name": Path(f.get("path", "")).name,
+         "size": int(f.get("length", 0)),
+         "done": int(f.get("completedLength", 0))}
+        for f in st.get("files", [])
+    ]
+
+    terminal = False
+    with _lock:
+        for item in _queue:
+            if item["id"] != item_id:
+                continue
+            if name and (item["title"] == item["url"] or item["status"] == "metadata"):
+                item["title"] = name
+            if aria_st == "active":
+                item.update(
+                    status="downloading",
+                    size_total=total, size_done=done,
+                    speed_bps=speed, upload_speed_bps=upload,
+                    seeds=seeds, peers=conns,
+                    eta_seconds=eta, progress=pct,
+                    files=files,
+                )
+            elif aria_st in ("waiting", "paused"):
+                if item["status"] == "metadata":
+                    pass  # still waiting for metadata
+            elif aria_st == "complete":
+                item.update(
+                    status="done", progress=100,
+                    size_done=total, speed_bps=0, upload_speed_bps=0,
+                    eta_seconds=None, files=files,
+                    completed_at=datetime.now().isoformat(),
+                )
+                terminal = True
+            elif aria_st == "error":
+                item.update(
+                    status="error", speed_bps=0,
+                    error=st.get("errorMessage") or f"aria2c error {st.get('errorCode', '?')}",
+                )
+                terminal = True
+            break
+
+    return terminal
+
+
+# ── poll thread ───────────────────────────────────────────────────────────────
+
+def _ensure_poller():
+    global _poll_thread
+    with _poll_lock:
+        if _poll_thread and _poll_thread.is_alive():
+            return
+        _poll_thread = threading.Thread(target=_run_poll, daemon=True)
+        _poll_thread.start()
+
+
+def _run_poll():
+    if not _ensure_aria2c():
+        with _lock:
+            for item in _queue:
+                if item["status"] in ("queued", "metadata"):
+                    item.update(
+                        status="error",
+                        error="aria2c not found. Install with: brew install aria2 (macOS) or apt install aria2 (Linux)",
+                    )
+        _save()
+        return
+
+    while True:
+        # Submit any unsubmitted queued items
+        with _lock:
+            pending = [i for i in _queue if i["status"] == "queued" and not i.get("gid")]
+        for item in pending:
+            _submit_item(item)
+
+        # Poll all non-terminal items that have a GID
+        with _lock:
+            active = [(i["id"], i["gid"]) for i in _queue
+                      if i.get("gid") and i["status"] not in ("done", "error", "cancelled")]
+
+        if not active and not pending:
+            break  # nothing to watch — stop; will restart on next add/retry
+
+        save_needed = False
+        for item_id, gid in active:
+            try:
+                st = _rpc("aria2.tellStatus", [gid])
+                terminal = _apply_status(item_id, st)
+                if terminal:
+                    save_needed = True
+            except Exception as e:
+                print(f"[torrent] poll {gid}: {e}")
+
+        if save_needed:
+            _save()
+
+        time.sleep(2)
+
+    _save()
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _extract_title(url: str) -> str:
+    """Best-effort human-readable title from a magnet URI or file path."""
+    if url.startswith("magnet:"):
+        qs = url.split("?", 1)[-1]
+        params = dict(urllib.parse.parse_qsl(qs))
+        if "dn" in params:
+            return urllib.parse.unquote_plus(params["dn"])
+        xt = params.get("xt", "")
+        if "btih:" in xt:
+            hash_ = xt.split("btih:")[-1][:12].upper()
+            return f"Torrent {hash_}…"
+    else:
+        return Path(url).stem or url
+    return url[:80]

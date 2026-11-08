@@ -19,6 +19,7 @@ import storage
 import thumbnails
 import watcher
 import yt_downloader
+import torrent_downloader
 
 
 def _active_paths() -> list[str]:
@@ -73,9 +74,10 @@ async def lifespan(app: FastAPI):
 
     yield
     watcher.stop()
+    torrent_downloader.shutdown()
 
 
-app = FastAPI(title="VedioKart OTT API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="LocalOtt OTT API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -119,7 +121,7 @@ def _svg_placeholder(title: str, video_id: str) -> Response:
 
 @app.get("/")
 def root():
-    return {"message": "VedioKart OTT API", "total_videos": len(scanner.all_videos())}
+    return {"message": "LocalOtt OTT API", "total_videos": len(scanner.all_videos())}
 
 
 @app.get("/api/scan-status")
@@ -163,6 +165,22 @@ def save_settings(body: SettingsBody):
         "paths_removed": len(removed),
         "scanning":      bool(added or removed),
     }
+
+
+class YtCookiesBody(BaseModel):
+    browser: str = ""
+    file: str = ""
+
+
+@app.get("/api/settings/yt-cookies")
+def get_yt_cookies_settings():
+    return storage.get_yt_cookies()
+
+
+@app.post("/api/settings/yt-cookies")
+def save_yt_cookies_settings(body: YtCookiesBody):
+    storage.set_yt_cookies(body.browser.strip(), body.file.strip())
+    return {"ok": True}
 
 
 # ── filesystem / library browse ───────────────────────────────────────────────
@@ -635,9 +653,24 @@ def add_youtube_download(body: DownloadBody):
     return item
 
 
+class TorrentBody(BaseModel):
+    url: str
+
+
+@app.post("/api/downloads/torrent")
+def add_torrent_download(body: TorrentBody):
+    url = body.url.strip()
+    if not url:
+        raise HTTPException(400, "URL is required")
+    if not (url.startswith("magnet:") or url.lower().endswith(".torrent")):
+        raise HTTPException(400, "Must be a magnet URI (magnet:?xt=...) or a .torrent file path")
+    item = torrent_downloader.add(url)
+    return item
+
+
 @app.get("/api/downloads")
 def list_downloads():
-    combined = downloader.get_all() + yt_downloader.get_all()
+    combined = downloader.get_all() + yt_downloader.get_all() + torrent_downloader.get_all()
     combined.sort(key=lambda d: d.get("added_at", ""), reverse=True)
     return {"downloads": combined}
 
@@ -648,6 +681,8 @@ def delete_download(item_id: str):
         return {"ok": True}
     if yt_downloader.remove(item_id):
         return {"ok": True}
+    if torrent_downloader.remove(item_id):
+        return {"ok": True}
     raise HTTPException(404, "Download not found")
 
 
@@ -656,6 +691,8 @@ def retry_download(item_id: str):
     if downloader.retry(item_id):
         return {"ok": True}
     if yt_downloader.retry(item_id):
+        return {"ok": True}
+    if torrent_downloader.retry(item_id):
         return {"ok": True}
     raise HTTPException(404, "Download not found or not in error state")
 

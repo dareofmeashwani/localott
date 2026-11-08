@@ -236,7 +236,7 @@ def _download(item: dict):
 def _head(url: str) -> tuple[int, bool]:
     try:
         req = Request(url, method="HEAD",
-                      headers={"User-Agent": "VedioKart/2.0"})
+                      headers={"User-Agent": "LocalOtt/2.0"})
         with urlopen(req, timeout=15, context=_SSL_CTX) as r:
             length = int(r.headers.get("Content-Length") or 0)
             ranges = r.headers.get("Accept-Ranges", "none").lower() == "bytes"
@@ -321,7 +321,7 @@ def _parallel_download(item: dict, dest: Path, content_length: int):
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 def _make_req(url: str, extra: dict | None = None) -> Request:
-    headers = {"User-Agent": "VedioKart/2.0"}
+    headers = {"User-Agent": "LocalOtt/2.0"}
     if extra:
         headers.update(extra)
     return Request(url, headers=headers)

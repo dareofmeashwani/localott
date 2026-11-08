@@ -38,7 +38,7 @@ export default function ProfileGate() {
     <div className={styles.gate}>
       <div className={styles.bg} />
       <div className={styles.content}>
-        <div className={styles.logo}>▶ VedioKart</div>
+        <div className={styles.logo}>▶ LocalOtt</div>
         <h1 className={styles.heading}>Who's watching?</h1>
         <p className={styles.sub}>Select your profile to continue</p>
 

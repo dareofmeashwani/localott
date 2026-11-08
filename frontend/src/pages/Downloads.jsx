@@ -55,7 +55,7 @@ export default function Downloads() {
         setLoading(false)
         // Only schedule next poll while something is still active/queued
         const hasActive = items.some(d =>
-          d.status === 'downloading' || d.status === 'fetching' || d.status === 'queued'
+          d.status === 'downloading' || d.status === 'fetching' || d.status === 'queued' || d.status === 'metadata'
         )
         if (hasActive) pollRef.current = setTimeout(tick, 1500)
       } catch {
@@ -124,6 +124,8 @@ export default function Downloads() {
           {downloads.map(d =>
             d.source === 'youtube'
               ? <YouTubeCard key={d.id} d={d} onDelete={handleDelete} onRetry={handleRetry} onRetrySub={handleRetrySub} navigate={navigate} />
+              : d.source === 'torrent'
+              ? <TorrentCard key={d.id} d={d} onDelete={handleDelete} onRetry={handleRetry} />
               : <DownloadCard key={d.id} d={d} onDelete={handleDelete} onRetry={handleRetry} navigate={navigate} />
           )}
         </div>
@@ -352,6 +354,99 @@ function YouTubeSubItem({ item, index, parentId, onRetrySub, navigate }) {
         {isActive ? <SpinnerIcon size={12} /> : isDone ? <DoneIcon size={12} /> : isError ? <ErrorIcon size={12} /> : null}
         {item.status}
       </span>
+    </div>
+  )
+}
+
+// ── Torrent download card ─────────────────────────────────────────────────────
+
+function TorrentCard({ d, onDelete, onRetry }) {
+  const isActive   = d.status === 'downloading' || d.status === 'metadata'
+  const isDone     = d.status === 'done'
+  const isError    = d.status === 'error'
+  const isMetadata = d.status === 'metadata'
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => { if (isActive) setExpanded(true) }, [isActive])
+
+  return (
+    <div className={`${styles.card} ${styles.trCard} ${isActive ? styles.trCardActive : ''}`}>
+      <div className={styles.cardTop}>
+        <div className={`${styles.cardIcon} ${styles.trIcon}`}>
+          {isDone    ? <DoneIcon />    :
+           isError   ? <ErrorIcon />   :
+           isActive  ? <SpinnerIcon /> :
+                       <QueueIcon />}
+        </div>
+        <div className={styles.cardInfo}>
+          <div className={styles.trTitleRow}>
+            <span className={styles.filename} title={d.title}>{d.title}</span>
+            <span className={styles.trBadge}>Torrent</span>
+          </div>
+          <span className={styles.url}>{d.url.startsWith('magnet:') ? d.url.slice(0, 60) + '…' : d.url}</span>
+        </div>
+        <span className={`${styles.badge} ${styles['badge_' + (isMetadata ? 'fetching' : d.status)]}`}>
+          {isMetadata ? 'metadata' : d.status}
+        </span>
+        {isError && (
+          <button className={styles.retryBtn} onClick={() => onRetry(d.id)} title="Retry">
+            <RetryIcon />
+          </button>
+        )}
+        {d.files?.length > 0 && (
+          <button className={styles.expandBtn} onClick={() => setExpanded(e => !e)} title={expanded ? 'Collapse' : 'Files'}>
+            <ChevronIcon open={expanded} />
+          </button>
+        )}
+        <button
+          className={`${styles.deleteBtn} ${isActive ? styles.deleteBtnCancel : ''}`}
+          onClick={() => onDelete(d.id)}
+          title={isActive ? 'Cancel' : 'Remove'}
+        >
+          <TrashIcon />
+        </button>
+      </div>
+
+      {(isActive || isDone || d.progress > 0) && (
+        <div className={styles.progressWrap}>
+          <div className={styles.progressTrack}>
+            <div
+              className={`${styles.progressFill} ${isDone ? styles.progressDone : styles.progressTorrent}`}
+              style={{ width: `${d.progress}%` }}
+            />
+          </div>
+          <span className={styles.percent}>{d.progress}%</span>
+        </div>
+      )}
+
+      <div className={styles.cardMeta}>
+        {(isActive || isDone) && d.size_total > 0 && (
+          <MetaChip>{fmtBytes(d.size_done)} / {fmtBytes(d.size_total)}</MetaChip>
+        )}
+        {isActive && d.speed_bps > 0 && <MetaChip accent>↓ {fmtBytes(d.speed_bps)}/s</MetaChip>}
+        {isActive && d.upload_speed_bps > 0 && <MetaChip>↑ {fmtBytes(d.upload_speed_bps)}/s</MetaChip>}
+        {isActive && d.seeds > 0 && <MetaChip>{d.seeds} seeds · {d.peers} peers</MetaChip>}
+        {isActive && d.eta_seconds > 0 && <MetaChip>{fmtEta(d.eta_seconds)} left</MetaChip>}
+        {isDone && d.completed_at && <MetaChip>Completed {fmtRelative(d.completed_at)}</MetaChip>}
+        {isMetadata && <MetaChip>Fetching metadata…</MetaChip>}
+        {isError && <span className={styles.errMsg}>{d.error}</span>}
+        <MetaChip muted>Added {fmtRelative(d.added_at)}</MetaChip>
+      </div>
+
+      {expanded && d.files?.length > 0 && (
+        <div className={styles.trFiles}>
+          {d.files.map((f, i) => (
+            <div key={i} className={styles.trFile}>
+              <span className={styles.trFileName}>{f.name}</span>
+              <span className={styles.trFileSize}>{fmtBytes(f.size)}</span>
+              {f.size > 0 && (
+                <div className={styles.trFileBar}>
+                  <div className={styles.trFileBarFill} style={{ width: `${Math.round(f.done / f.size * 100)}%` }} />
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

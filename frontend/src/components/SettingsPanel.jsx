@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '../api'
 import styles from './SettingsPanel.module.css'
 
 const MENU_ITEMS = [
@@ -72,8 +73,83 @@ export default function SettingsPanel({ open, onClose, onManagePaths, onRescan, 
             )
           })}
         </nav>
+
+        <YtCookiesSection open={open} />
       </aside>
     </>
+  )
+}
+
+// ── YouTube Auth section ───────────────────────────────────────────────────
+
+const BROWSERS = [
+  { value: '',        label: 'None (no cookies)' },
+  { value: 'chrome',  label: 'Chrome' },
+  { value: 'firefox', label: 'Firefox' },
+  { value: 'safari',  label: 'Safari' },
+  { value: 'edge',    label: 'Edge' },
+  { value: 'opera',   label: 'Opera' },
+  { value: 'brave',   label: 'Brave' },
+]
+
+function YtCookiesSection({ open }) {
+  const [browser, setBrowser] = useState('')
+  const [file, setFile] = useState('')
+  const [status, setStatus] = useState('idle') // idle | saving | saved | error
+
+  useEffect(() => {
+    if (!open) return
+    api.getYtCookies()
+      .then(ck => { setBrowser(ck.browser || ''); setFile(ck.file || '') })
+      .catch(() => {})
+  }, [open])
+
+  const save = async () => {
+    setStatus('saving')
+    try {
+      await api.saveYtCookies({ browser, file })
+      setStatus('saved')
+      setTimeout(() => setStatus('idle'), 2000)
+    } catch {
+      setStatus('error')
+      setTimeout(() => setStatus('idle'), 2500)
+    }
+  }
+
+  return (
+    <div className={styles.ytSection}>
+      <div className={styles.ytSectionTitle}>
+        <YoutubeIcon />
+        <span>YouTube Authentication</span>
+      </div>
+      <p className={styles.ytSectionDesc}>
+        Required when YouTube blocks downloads with "sign in to confirm" errors.
+      </p>
+      <div className={styles.ytField}>
+        <label className={styles.ytLabel}>Browser cookies</label>
+        <select className={styles.ytSelect} value={browser} onChange={e => setBrowser(e.target.value)}>
+          {BROWSERS.map(b => <option key={b.value} value={b.value}>{b.label}</option>)}
+        </select>
+      </div>
+      <div className={styles.ytField}>
+        <label className={styles.ytLabel}>Cookies file <span className={styles.ytOptional}>(overrides browser)</span></label>
+        <input
+          className={styles.ytInput}
+          type="text"
+          placeholder="/path/to/cookies.txt"
+          value={file}
+          onChange={e => setFile(e.target.value)}
+          spellCheck={false}
+        />
+      </div>
+      <button
+        className={`${styles.ytSaveBtn} ${status === 'saved' ? styles.ytSaveBtnSaved : status === 'error' ? styles.ytSaveBtnError : ''}`}
+        onClick={save}
+        disabled={status === 'saving'}
+      >
+        {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved!' : status === 'error' ? 'Error' : 'Save'}
+      </button>
+    </div>
   )
 }
 
@@ -119,6 +195,13 @@ function ChevronIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <polyline points="9 18 15 12 9 6"/>
+    </svg>
+  )
+}
+function YoutubeIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6a3 3 0 0 0-2.1 2.1C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1C24 15.9 24 12 24 12s0-3.9-.5-5.8zM9.75 15.5v-7l6.25 3.5-6.25 3.5z"/>
     </svg>
   )
 }

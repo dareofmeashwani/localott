@@ -26,6 +26,11 @@ export default function Navbar({ onSettings, onProfiles }) {
   const [ytUrl, setYtUrl]               = useState('')
   const [ytSubmitting, setYtSubmitting] = useState(false)
   const [ytError, setYtError]           = useState('')
+  // Torrent dialog
+  const [trDialogOpen, setTrDialogOpen] = useState(false)
+  const [trUrl, setTrUrl]               = useState('')
+  const [trSubmitting, setTrSubmitting] = useState(false)
+  const [trError, setTrError]           = useState('')
   const dlMenuRef = useRef(null)
 
   const navigate  = useNavigate()
@@ -113,6 +118,18 @@ export default function Navbar({ onSettings, onProfiles }) {
     } finally { setYtSubmitting(false) }
   }, [ytUrl, navigate])
 
+  const handleTorrentDownload = useCallback(async () => {
+    if (!trUrl.trim()) { setTrError('Please enter a magnet link or .torrent file path'); return }
+    setTrSubmitting(true); setTrError('')
+    try {
+      await api.addTorrentDownload(trUrl.trim())
+      setTrDialogOpen(false); setTrUrl(''); setTrError('')
+      navigate('/downloads')
+    } catch (e) {
+      setTrError(e.message || 'Failed to start download')
+    } finally { setTrSubmitting(false) }
+  }, [trUrl, navigate])
+
   const isActive = (path) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path)
 
@@ -121,7 +138,7 @@ export default function Navbar({ onSettings, onProfiles }) {
       <nav className={styles.nav}>
         {/* Left */}
         <div className={styles.left}>
-          <Link to="/" className={styles.logo}>▶ VedioKart</Link>
+          <Link to="/" className={styles.logo}>▶ LocalOtt</Link>
           <Link to="/" className={`${styles.link} ${isActive('/') ? styles.linkActive : ''}`}>Home</Link>
           {profile && (
             <Link to="/watchlist" className={`${styles.link} ${isActive('/watchlist') ? styles.linkActive : ''}`}>Watchlist</Link>
@@ -165,6 +182,9 @@ export default function Navbar({ onSettings, onProfiles }) {
                 </button>
                 <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setYtDialogOpen(true) }}>
                   <YouTubeIcon /> YouTube
+                </button>
+                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setTrDialogOpen(true) }}>
+                  <TorrentIcon /> Torrent
                 </button>
                 <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setDlDialogOpen(true) }}>
                   <LinkIcon /> Direct link
@@ -264,6 +284,41 @@ export default function Navbar({ onSettings, onProfiles }) {
               <button className={styles.dlCancelBtn} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtError('') }}>Cancel</button>
               <button className={styles.dlStartBtn} onClick={handleYouTubeDownload} disabled={ytSubmitting || !ytUrl.trim()}>
                 {ytSubmitting ? 'Adding…' : 'Download'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Torrent dialog ────────────────────────────────────────────── */}
+      {trDialogOpen && (
+        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && (setTrDialogOpen(false), setTrUrl(''), setTrError(''))}>
+          <div className={styles.dlDialog}>
+            <div className={styles.dlDialogHead}>
+              <TorrentIcon size={18} />
+              <span>Add Torrent</span>
+              <button className={styles.dlPanelClose} onClick={() => { setTrDialogOpen(false); setTrUrl(''); setTrError('') }}><CloseIcon /></button>
+            </div>
+            <div className={styles.dlDialogBody}>
+              <label className={styles.dlLabel}>Magnet link or .torrent file path</label>
+              <textarea
+                className={`${styles.dlInput} ${styles.dlTextarea}`}
+                value={trUrl}
+                onChange={e => { setTrUrl(e.target.value); setTrError('') }}
+                placeholder={"magnet:?xt=urn:btih:...\nor /path/to/file.torrent"}
+                autoFocus
+                rows={3}
+              />
+              {trError && <p className={styles.dlErrMsg}>{trError}</p>}
+              <p className={styles.dlHint}>
+                Paste a magnet URI or enter a local <code>.torrent</code> file path.
+                Files are saved to <code>backend/downloads/torrents/</code>. Requires <code>aria2c</code> (brew install aria2).
+              </p>
+            </div>
+            <div className={styles.dlDialogFoot}>
+              <button className={styles.dlCancelBtn} onClick={() => { setTrDialogOpen(false); setTrUrl(''); setTrError('') }}>Cancel</button>
+              <button className={styles.dlStartBtn} onClick={handleTorrentDownload} disabled={trSubmitting || !trUrl.trim()}>
+                {trSubmitting ? 'Adding…' : 'Download'}
               </button>
             </div>
           </div>
@@ -388,6 +443,15 @@ function YouTubeIcon({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
       <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.54 3.6 12 3.6 12 3.6s-7.54 0-9.38.47A3.01 3.01 0 0 0 .5 6.2C0 8.05 0 12 0 12s0 3.95.5 5.8a3.01 3.01 0 0 0 2.12 2.13C4.46 20.4 12 20.4 12 20.4s7.54 0 9.38-.47a3.01 3.01 0 0 0 2.12-2.13C24 15.95 24 12 24 12s0-3.95-.5-5.8zM9.75 15.5V8.5l6.5 3.5-6.5 3.5z"/>
+    </svg>
+  )
+}
+function TorrentIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/>
+      <path d="M8 12l4-4 4 4"/>
+      <path d="M12 8v8"/>
     </svg>
   )
 }

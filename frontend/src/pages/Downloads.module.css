@@ -321,6 +321,72 @@
 .ytCard { border-color: rgba(255,0,0,0.15); }
 .ytCard.cardActive { border-color: rgba(255,60,60,0.3); box-shadow: 0 0 0 3px rgba(255,60,60,0.06); }
 
+/* ── Torrent card extras ───────────────────────────────────────────── */
+.trCard { border-color: rgba(20,184,166,0.2); }
+.trCardActive { border-color: rgba(20,184,166,0.4); box-shadow: 0 0 0 3px rgba(20,184,166,0.07); }
+.trIcon { color: #2dd4bf; background: rgba(20,184,166,0.1); border: 1px solid rgba(20,184,166,0.2); }
+.trTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.trBadge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(20,184,166,0.12);
+  color: #2dd4bf;
+  border: 1px solid rgba(20,184,166,0.22);
+  flex-shrink: 0;
+}
+.progressTorrent { background: linear-gradient(90deg, #0d9488, #2dd4bf); }
+
+/* Torrent file list */
+.trFiles {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  padding-top: 10px;
+  margin-top: 4px;
+}
+.trFile {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(0,0,0,0.2);
+}
+.trFileName {
+  font-size: 0.82rem;
+  color: var(--text2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trFileSize {
+  font-size: 0.72rem;
+  color: var(--text3);
+  white-space: nowrap;
+}
+.trFileBar {
+  width: 60px;
+  height: 4px;
+  background: rgba(255,255,255,0.08);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.trFileBarFill {
+  height: 100%;
+  background: linear-gradient(90deg, #0d9488, #2dd4bf);
+  border-radius: 2px;
+  transition: width 0.4s linear;
+}
+
 .ytIcon { color: #ff4444; background: rgba(255,60,60,0.1); border: 1px solid rgba(255,60,60,0.2); }
 
 .ytTitleRow {

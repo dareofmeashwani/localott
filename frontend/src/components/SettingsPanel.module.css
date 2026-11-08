@@ -112,3 +112,88 @@
 }
 .menuItemDisabled:hover { background: transparent; }
 .menuItemDisabled:hover .menuLabel { color: var(--text2); }
+
+/* ── YouTube Auth section ─────────────────────────────────────────────── */
+.ytSection {
+  border-top: 1px solid var(--glass-border);
+  padding: 14px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ytSectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text2);
+  color: #f87171;
+}
+.ytSectionDesc {
+  font-size: 0.72rem;
+  color: var(--text3);
+  line-height: 1.4;
+  margin: 0;
+}
+.ytField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ytLabel {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text3);
+}
+.ytOptional {
+  font-weight: 400;
+  opacity: 0.7;
+}
+.ytSelect,
+.ytInput {
+  width: 100%;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-family: inherit;
+  transition: border-color 0.15s;
+  outline: none;
+}
+.ytSelect:focus,
+.ytInput:focus {
+  border-color: rgba(139,92,246,0.4);
+}
+.ytSelect option { background: #1a1a2e; }
+.ytInput::placeholder { color: var(--text3); opacity: 0.5; }
+.ytSaveBtn {
+  align-self: flex-end;
+  background: rgba(139,92,246,0.15);
+  border: 1px solid rgba(139,92,246,0.3);
+  border-radius: 8px;
+  padding: 6px 18px;
+  color: #a78bfa;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.ytSaveBtn:hover:not(:disabled) {
+  background: rgba(139,92,246,0.25);
+  border-color: rgba(139,92,246,0.5);
+}
+.ytSaveBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ytSaveBtnSaved {
+  background: rgba(34,197,94,0.12) !important;
+  border-color: rgba(34,197,94,0.3) !important;
+  color: #4ade80 !important;
+}
+.ytSaveBtnError {
+  background: rgba(248,113,113,0.12) !important;
+  border-color: rgba(248,113,113,0.3) !important;
+  color: #f87171 !important;
+}

@@ -38,6 +38,8 @@ export const api = {
   getScanStatus: () => get('/api/scan-status'),
   browseFs:      (path = '') => get('/api/fs/browse?' + new URLSearchParams(path ? { path } : {})),
   browseLibrary: (path = '') => get('/api/browse?' + new URLSearchParams(path ? { path } : {})),
+  getYtCookies:  () => get('/api/settings/yt-cookies'),
+  saveYtCookies: (data) => post('/api/settings/yt-cookies', data),
 
   // Profiles
   getProfiles:    () => get('/api/profiles'),
@@ -58,6 +60,7 @@ export const api = {
   removeFromWatchlist:  (videoId) => del(`/api/watchlist/${videoId}`),
   addDownload:          (url) => post('/api/downloads', { url }),
   addYouTubeDownload:   (url) => post('/api/downloads/youtube', { url }),
+  addTorrentDownload:   (url) => post('/api/downloads/torrent', { url }),
   getDownloads:         () => get('/api/downloads'),
   retryDownload:        (id) => post(`/api/downloads/${id}/retry`, {}),
   retrySubDownload:     (itemId, subId) => post(`/api/downloads/${itemId}/items/${subId}/retry`, {}),
