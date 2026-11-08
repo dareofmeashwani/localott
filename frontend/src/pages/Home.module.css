@@ -1,0 +1,161 @@
+.heroSkeleton {
+  height: 560px;
+  margin-bottom: 2.5rem;
+  background: linear-gradient(90deg,
+    var(--bg2) 25%, rgba(255,255,255,0.05) 50%, var(--bg2) 75%);
+  background-size: 600px 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0%   { background-position: -600px 0; }
+  100% { background-position:  600px 0; }
+}
+
+.state {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: var(--nav-h) 2rem 2rem;
+}
+.stateIcon { font-size: 3rem; margin-bottom: 8px; }
+.state h2 { font-size: 1.4rem; font-weight: 700; }
+.state p { color: var(--text2); font-size: 0.95rem; }
+.hint {
+  background: var(--bg3);
+  border: 1px solid var(--glass-border);
+  color: var(--accent2);
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  margin-top: 4px;
+}
+
+/* All Videos flat grid */
+.allSection {
+  padding: 0 2rem 3rem;
+}
+
+/* Shared section header (playlists row) */
+.section { padding: 0 2rem 0.5rem; }
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.1rem;
+}
+.arrows { display: flex; gap: 6px; }
+.arrow {
+  width: 32px; height: 32px;
+  border-radius: 50%;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  color: var(--text2);
+  font-size: 1.3rem;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.arrow:hover { background: rgba(255,255,255,0.08); color: #fff; }
+
+/* Playlist horizontal scroll row */
+.plRow {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,0.1) transparent;
+}
+.plRow::-webkit-scrollbar { height: 4px; }
+.plRow::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+.plItem {
+  flex-shrink: 0;
+  width: 220px;
+  animation: fadeUp 0.3s ease both;
+}
+.mixedItem { position: relative; }
+.mixedItem:hover .mixedRemoveBtn { opacity: 1; }
+.mixedRemoveBtn {
+  position: absolute;
+  top: 8px; right: 8px;
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  background: rgba(0,0,0,0.72);
+  border: 1px solid rgba(255,255,255,0.15);
+  color: rgba(255,255,255,0.75);
+  font-size: 1rem;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+  z-index: 10;
+  padding: 0;
+}
+.mixedRemoveBtn:hover { background: rgba(239,68,68,0.85); color: #fff; border-color: transparent; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+.sectionTitle {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.count {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text3);
+  background: var(--bg3);
+  border: 1px solid var(--glass-border);
+  padding: 2px 9px;
+  border-radius: 20px;
+}
+
+.scanBadge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #a78bfa;
+  background: rgba(139,92,246,0.12);
+  border: 1px solid rgba(139,92,246,0.25);
+  padding: 2px 9px;
+  border-radius: 20px;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+/* Scanning empty-state spinner */
+.scanSpinner {
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  border: 3px solid rgba(139,92,246,0.15);
+  border-top-color: #8b5cf6;
+  animation: spin 0.9s linear infinite;
+  margin-bottom: 8px;
+}
+
+.scanCount {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+@keyframes spin  { to { transform: rotate(360deg); } }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 18px;
+}
+
+@media (max-width: 600px) {
+  .allSection { padding: 0 1rem 2rem; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+}

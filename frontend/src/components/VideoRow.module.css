@@ -1,0 +1,101 @@
+.section { margin-bottom: 2.5rem; }
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  padding: 0 2rem;
+}
+
+.title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.2px;
+}
+
+.right { display: flex; align-items: center; gap: 8px; }
+
+.count {
+  font-size: 0.78rem;
+  color: var(--text3);
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  padding: 2px 9px;
+  border-radius: 20px;
+}
+
+.arrows { display: flex; gap: 5px; }
+.arrow {
+  width: 30px; height: 30px;
+  border-radius: 8px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  color: var(--text2);
+  font-size: 1.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.arrow:hover {
+  background: rgba(139,92,246,0.15);
+  border-color: rgba(139,92,246,0.3);
+  color: var(--text);
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 6px 2rem 10px;
+  scrollbar-width: none;
+}
+.row::-webkit-scrollbar { display: none; }
+
+.item {
+  flex: 0 0 230px;
+  width: 230px;
+  min-width: 0;
+  max-width: 230px;
+  height: 205px;
+  min-height: 205px;
+  max-height: 205px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: fadeSlideUp 0.4s ease both;
+  position: relative;
+}
+
+.dismissBtn {
+  position: absolute;
+  top: 7px; right: 7px;
+  width: 24px; height: 24px;
+  border-radius: 50%;
+  background: rgba(10,8,20,0.82);
+  border: 1px solid rgba(255,255,255,0.15);
+  color: rgba(255,255,255,0.75);
+  font-size: 1rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s, background 0.15s, color 0.15s;
+  z-index: 10;
+  padding: 0;
+}
+.item:hover .dismissBtn { opacity: 1; }
+.dismissBtn:hover {
+  background: rgba(239,68,68,0.85);
+  border-color: rgba(239,68,68,0.5);
+  color: #fff;
+}
+
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}

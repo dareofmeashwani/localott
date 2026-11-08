@@ -1,0 +1,114 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0);
+  z-index: 200;
+  pointer-events: none;
+  transition: background 0.25s;
+}
+.backdropVisible {
+  background: rgba(0,0,0,0.4);
+  backdrop-filter: blur(4px);
+  pointer-events: all;
+}
+
+.panel {
+  position: fixed;
+  top: var(--nav-h);
+  right: 0;
+  width: 280px;
+  background: rgba(13,13,26,0.98);
+  border-left: 1px solid var(--glass-border);
+  border-bottom: 1px solid var(--glass-border);
+  border-bottom-left-radius: 16px;
+  box-shadow: -4px 8px 40px rgba(0,0,0,0.5), 0 0 40px rgba(139,92,246,0.06);
+  z-index: 201;
+  transform: translateY(-8px) scaleY(0.95);
+  transform-origin: top right;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.2s cubic-bezier(0.22,1,0.36,1), opacity 0.18s ease;
+}
+.panelOpen {
+  transform: translateY(0) scaleY(1);
+  opacity: 1;
+  pointer-events: all;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--glass-border);
+}
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent2);
+}
+.title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.1px;
+}
+.closeBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px; height: 26px;
+  border-radius: 7px;
+  color: var(--text3);
+  transition: background 0.15s, color 0.15s;
+}
+.closeBtn:hover { background: var(--glass); color: var(--text); }
+
+.menu { padding: 6px; }
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background 0.15s;
+  cursor: pointer;
+}
+.menuItem:hover { background: var(--glass); }
+.menuItem:hover .menuLabel { color: var(--text); }
+
+.menuIcon {
+  display: flex;
+  align-items: center;
+  color: var(--accent2);
+  flex-shrink: 0;
+}
+.menuText {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.menuLabel {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text2);
+  transition: color 0.15s;
+}
+.menuDesc {
+  font-size: 0.72rem;
+  color: var(--text3);
+}
+.menuItem svg:last-child { color: var(--text3); flex-shrink: 0; }
+
+.menuItemDisabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.menuItemDisabled:hover { background: transparent; }
+.menuItemDisabled:hover .menuLabel { color: var(--text2); }

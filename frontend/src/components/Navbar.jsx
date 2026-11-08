@@ -1,0 +1,393 @@
+import { useState, useCallback, useEffect, useRef } from 'react'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
+import { useProfile } from '../context/ProfileContext'
+import { api } from '../api'
+import styles from './Navbar.module.css'
+
+export default function Navbar({ onSettings, onProfiles }) {
+  const { profile } = useProfile()
+
+  // ── search ────────────────────────────────────────────────────────
+  const [query, setQuery] = useState('')
+  const [suggestions, setSuggestions] = useState([])
+  const [overlayOpen, setOverlayOpen] = useState(false)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const debounceRef = useRef(null)
+  const inputRef = useRef(null)
+
+  // ── downloads ─────────────────────────────────────────────────────
+  const [dlMenuOpen, setDlMenuOpen]     = useState(false)
+  const [dlDialogOpen, setDlDialogOpen] = useState(false)
+  const [dlUrl, setDlUrl]               = useState('')
+  const [dlSubmitting, setDlSubmitting] = useState(false)
+  const [dlError, setDlError]           = useState('')
+  // YouTube dialog
+  const [ytDialogOpen, setYtDialogOpen] = useState(false)
+  const [ytUrl, setYtUrl]               = useState('')
+  const [ytSubmitting, setYtSubmitting] = useState(false)
+  const [ytError, setYtError]           = useState('')
+  const dlMenuRef = useRef(null)
+
+  const navigate  = useNavigate()
+  const location  = useLocation()
+
+  // Close search overlay on route change
+  useEffect(() => {
+    setOverlayOpen(false)
+    setQuery('')
+    setSuggestions([])
+    setDlMenuOpen(false)
+  }, [location.pathname])
+
+  // Debounced live search
+  useEffect(() => {
+    clearTimeout(debounceRef.current)
+    if (query.trim().length < 2) { setSuggestions([]); setSearchLoading(false); return }
+    setSearchLoading(true)
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const res = await api.search(query.trim())
+        setSuggestions((res.videos || []).slice(0, 8))
+      } catch { setSuggestions([]) }
+      finally { setSearchLoading(false) }
+    }, 220)
+  }, [query])
+
+  const openSearch = useCallback(() => {
+    setOverlayOpen(true)
+    setTimeout(() => inputRef.current?.focus(), 30)
+  }, [])
+  const closeSearch = useCallback(() => {
+    setOverlayOpen(false); setQuery(''); setSuggestions([])
+  }, [])
+  const submitSearch = useCallback((e) => {
+    e?.preventDefault()
+    if (query.trim()) { navigate(`/search?q=${encodeURIComponent(query.trim())}`); closeSearch() }
+  }, [query, navigate, closeSearch])
+  const pickResult = useCallback((video) => {
+    navigate(`/watch/${video.id}`); closeSearch()
+  }, [navigate, closeSearch])
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.key === 'Escape') { closeSearch(); setDlMenuOpen(false) }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); openSearch() }
+    }
+    document.addEventListener('keydown', handler)
+    return () => document.removeEventListener('keydown', handler)
+  }, [closeSearch, openSearch])
+
+  // Close dl dropdown when clicking outside
+  useEffect(() => {
+    const handler = (e) => {
+      if (dlMenuRef.current && !dlMenuRef.current.contains(e.target)) setDlMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [])
+
+  const handleDownload = useCallback(async () => {
+    if (!dlUrl.trim()) { setDlError('Please enter a URL'); return }
+    setDlSubmitting(true); setDlError('')
+    setDlDialogOpen(false); setDlUrl('')
+    try {
+      await api.addDownload(dlUrl.trim())
+      navigate('/downloads')
+    } catch (e) {
+      setDlUrl(dlUrl); setDlDialogOpen(true)
+      setDlError(e.message || 'Failed to start download')
+    } finally { setDlSubmitting(false) }
+  }, [dlUrl, navigate])
+
+  const handleYouTubeDownload = useCallback(async () => {
+    if (!ytUrl.trim()) { setYtError('Please enter a YouTube URL'); return }
+    setYtSubmitting(true); setYtError('')
+    setYtDialogOpen(false); setYtUrl('')
+    try {
+      await api.addYouTubeDownload(ytUrl.trim())
+      navigate('/downloads')
+    } catch (e) {
+      setYtUrl(ytUrl); setYtDialogOpen(true)
+      setYtError(e.message || 'Failed to start download')
+    } finally { setYtSubmitting(false) }
+  }, [ytUrl, navigate])
+
+  const isActive = (path) =>
+    path === '/' ? location.pathname === '/' : location.pathname.startsWith(path)
+
+  return (
+    <>
+      <nav className={styles.nav}>
+        {/* Left */}
+        <div className={styles.left}>
+          <Link to="/" className={styles.logo}>▶ VedioKart</Link>
+          <Link to="/" className={`${styles.link} ${isActive('/') ? styles.linkActive : ''}`}>Home</Link>
+          {profile && (
+            <Link to="/watchlist" className={`${styles.link} ${isActive('/watchlist') ? styles.linkActive : ''}`}>Watchlist</Link>
+          )}
+          <Link to="/playlists" className={`${styles.link} ${isActive('/playlists') ? styles.linkActive : ''}`}>Playlists</Link>
+          <Link to="/browse" className={`${styles.link} ${isActive('/browse') ? styles.linkActive : ''}`}>Browse</Link>
+        </div>
+
+        {/* Center — search */}
+        <div className={styles.center}>
+          <button className={styles.searchBar} onClick={openSearch} aria-label="Search">
+            <SearchIcon />
+            <span className={styles.searchPlaceholder}>Search videos…</span>
+            <kbd className={styles.searchKbd}>⌘K</kbd>
+          </button>
+        </div>
+
+        {/* Right */}
+        <div className={styles.right}>
+          {profile && (
+            <button className={styles.profilePill} onClick={onProfiles} title="Switch profile">
+              <span className={styles.pillAvatar} style={{ background: profile.color }}>{profile.avatar}</span>
+              <span className={styles.pillName}>{profile.name}</span>
+              <ChevronDownIcon />
+            </button>
+          )}
+
+          {/* Download button + dropdown */}
+          <div className={styles.dlWrap} ref={dlMenuRef}>
+            <button
+              className={`${styles.iconBtn} ${dlMenuOpen ? styles.iconBtnActive : ''}`}
+              onClick={() => setDlMenuOpen(o => !o)}
+              title="Downloads"
+            >
+              <DownloadIcon />
+            </button>
+            {dlMenuOpen && (
+              <div className={styles.dlMenu}>
+                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); navigate('/downloads') }}>
+                  <QueueIcon /> Status
+                </button>
+                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setYtDialogOpen(true) }}>
+                  <YouTubeIcon /> YouTube
+                </button>
+                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setDlDialogOpen(true) }}>
+                  <LinkIcon /> Direct link
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button className={styles.iconBtn} onClick={onSettings} title="Settings">
+            <SettingsIcon />
+          </button>
+        </div>
+      </nav>
+
+      {/* ── Search overlay ────────────────────────────────────────────── */}
+      {overlayOpen && (
+        <div className={styles.searchOverlay} onClick={e => e.target === e.currentTarget && closeSearch()}>
+          <div className={styles.searchModal}>
+            <form onSubmit={submitSearch} className={styles.searchModalForm}>
+              <SearchIcon />
+              <input
+                ref={inputRef}
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search videos, categories…"
+                className={styles.searchModalInput}
+                autoComplete="off"
+              />
+              {query && (
+                <button type="button" className={styles.clearBtn} onClick={() => { setQuery(''); setSuggestions([]); inputRef.current?.focus() }}>
+                  <CloseIcon />
+                </button>
+              )}
+            </form>
+
+            {query.trim() ? (
+              <div className={styles.results}>
+                {searchLoading ? (
+                  <div className={styles.resultsEmpty}>Searching…</div>
+                ) : suggestions.length === 0 ? (
+                  <div className={styles.resultsEmpty}>No results for "<strong>{query}</strong>"</div>
+                ) : (
+                  <>
+                    <div className={styles.resultsHeader}>
+                      {suggestions.length}{suggestions.length === 8 ? '+' : ''} result{suggestions.length !== 1 ? 's' : ''}
+                      <button className={styles.seeAll} onClick={submitSearch}>See all →</button>
+                    </div>
+                    {suggestions.map(v => (
+                      <button key={v.id} className={styles.resultItem} onClick={() => pickResult(v)}>
+                        <div className={styles.resultThumb}>
+                          <img src={`/api/thumbnail/${v.id}`} alt="" onError={e => { e.target.style.display = 'none' }} />
+                          <span className={styles.resultPlay}>▶</span>
+                        </div>
+                        <div className={styles.resultInfo}>
+                          <span className={styles.resultTitle}>{v.title}</span>
+                          <span className={styles.resultMeta}>
+                            {v.category}{v.duration ? ` · ${fmtDur(v.duration)}` : ''}{v.extension ? ` · ${v.extension.toUpperCase()}` : ''}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className={styles.resultsEmpty}>Start typing to search your library…</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── YouTube download dialog ───────────────────────────────────── */}
+      {ytDialogOpen && (
+        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && setYtDialogOpen(false)}>
+          <div className={styles.dlDialog}>
+            <div className={styles.dlDialogHead}>
+              <YouTubeIcon size={18} />
+              <span>YouTube download</span>
+              <button className={styles.dlPanelClose} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtError('') }}><CloseIcon /></button>
+            </div>
+            <div className={styles.dlDialogBody}>
+              <label className={styles.dlLabel}>YouTube URL</label>
+              <input
+                className={styles.dlInput}
+                value={ytUrl}
+                onChange={e => { setYtUrl(e.target.value); setYtError('') }}
+                placeholder="https://youtube.com/watch?v=... or playlist"
+                autoFocus
+                onKeyDown={e => e.key === 'Enter' && handleYouTubeDownload()}
+              />
+              {ytError && <p className={styles.dlErrMsg}>{ytError}</p>}
+              <p className={styles.dlHint}>
+                Paste a video or playlist URL. Videos are saved to <code>backend/downloads/</code> and added to your library automatically. Playlists download one video at a time.
+              </p>
+            </div>
+            <div className={styles.dlDialogFoot}>
+              <button className={styles.dlCancelBtn} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtError('') }}>Cancel</button>
+              <button className={styles.dlStartBtn} onClick={handleYouTubeDownload} disabled={ytSubmitting || !ytUrl.trim()}>
+                {ytSubmitting ? 'Adding…' : 'Download'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Direct link dialog ────────────────────────────────────────── */}
+      {dlDialogOpen && (
+        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && setDlDialogOpen(false)}>
+          <div className={styles.dlDialog}>
+            <div className={styles.dlDialogHead}>
+              <LinkIcon size={18} />
+              <span>Direct link download</span>
+              <button className={styles.dlPanelClose} onClick={() => setDlDialogOpen(false)}><CloseIcon /></button>
+            </div>
+            <div className={styles.dlDialogBody}>
+              <label className={styles.dlLabel}>Video URL</label>
+              <input
+                className={styles.dlInput}
+                value={dlUrl}
+                onChange={e => { setDlUrl(e.target.value); setDlError('') }}
+                placeholder="https://example.com/video.mp4"
+                autoFocus
+                onKeyDown={e => e.key === 'Enter' && handleDownload()}
+              />
+              {dlError && <p className={styles.dlErrMsg}>{dlError}</p>}
+              <p className={styles.dlHint}>
+                File will be saved to <code>backend/downloads/</code> and automatically added to your library.
+              </p>
+            </div>
+            <div className={styles.dlDialogFoot}>
+              <button className={styles.dlCancelBtn} onClick={() => { setDlDialogOpen(false); setDlUrl(''); setDlError('') }}>Cancel</button>
+              <button className={styles.dlStartBtn} onClick={handleDownload} disabled={dlSubmitting || !dlUrl.trim()}>
+                {dlSubmitting ? 'Adding…' : 'Download'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+function fmtDur(s) {
+  if (!s) return ''
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60)
+  return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}` : `${m}:${String(sec).padStart(2,'0')}`
+}
+function fmtBytes(b) {
+  if (!b) return '0 B'
+  if (b < 1024) return `${b} B`
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+function fmtEta(s) {
+  if (!s || s <= 0) return ''
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60), sec = s % 60
+  return sec > 0 ? `${m}m ${sec}s` : `${m}m`
+}
+
+function SettingsIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+    </svg>
+  )
+}
+function SearchIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+    </svg>
+  )
+}
+function ChevronDownIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      <polyline points="6 9 12 15 18 9"/>
+    </svg>
+  )
+}
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  )
+}
+function DownloadIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="7 10 12 15 17 10"/>
+      <line x1="12" y1="15" x2="12" y2="3"/>
+    </svg>
+  )
+}
+function QueueIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <line x1="8" y1="6" x2="21" y2="6"/>
+      <line x1="8" y1="12" x2="21" y2="12"/>
+      <line x1="8" y1="18" x2="21" y2="18"/>
+      <line x1="3" y1="6" x2="3.01" y2="6"/>
+      <line x1="3" y1="12" x2="3.01" y2="12"/>
+      <line x1="3" y1="18" x2="3.01" y2="18"/>
+    </svg>
+  )
+}
+function LinkIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+    </svg>
+  )
+}
+function YouTubeIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.54 3.6 12 3.6 12 3.6s-7.54 0-9.38.47A3.01 3.01 0 0 0 .5 6.2C0 8.05 0 12 0 12s0 3.95.5 5.8a3.01 3.01 0 0 0 2.12 2.13C4.46 20.4 12 20.4 12 20.4s7.54 0 9.38-.47a3.01 3.01 0 0 0 2.12-2.13C24 15.95 24 12 24 12s0-3.95-.5-5.8zM9.75 15.5V8.5l6.5 3.5-6.5 3.5z"/>
+    </svg>
+  )
+}

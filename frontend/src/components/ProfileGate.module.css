@@ -1,0 +1,255 @@
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: 40px 20px;
+}
+
+/* Layered background matching the app's dark theme */
+.bg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 80% 50% at 20% 10%, rgba(139,92,246,0.18) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 50% at 80% 90%, rgba(99,102,241,0.12) 0%, transparent 60%),
+    #07070f;
+  pointer-events: none;
+}
+
+.content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  max-width: 680px;
+  animation: fadeUp 0.4s cubic-bezier(0.22,1,0.36,1) both;
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(24px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.logo {
+  font-size: 1.2rem;
+  font-weight: 800;
+  background: linear-gradient(135deg, #a78bfa, #818cf8);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  letter-spacing: -0.3px;
+  margin-bottom: 8px;
+}
+
+.heading {
+  font-size: 2.4rem;
+  font-weight: 800;
+  letter-spacing: -0.8px;
+  color: #fff;
+  text-align: center;
+  margin: 0;
+}
+
+.sub {
+  font-size: 0.95rem;
+  color: rgba(255,255,255,0.4);
+  margin: 0;
+}
+
+/* Profile grid */
+.grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 28px;
+  border-radius: 18px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.08);
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.25s, transform 0.2s;
+  font-family: inherit;
+  min-width: 120px;
+}
+.card:hover {
+  background: rgba(255,255,255,0.09);
+  border-color: rgba(139,92,246,0.5);
+  transform: translateY(-4px);
+}
+
+.avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+.card:hover .avatar {
+  transform: scale(1.06);
+  box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+}
+
+.cardName {
+  font-size: 1rem;
+  font-weight: 600;
+  color: rgba(255,255,255,0.85);
+  text-align: center;
+}
+
+.empty {
+  color: rgba(255,255,255,0.35);
+  font-size: 0.9rem;
+}
+
+/* Add profile button */
+.addBtn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(255,255,255,0.05);
+  border: 1px dashed rgba(255,255,255,0.18);
+  border-radius: 14px;
+  padding: 11px 28px;
+  color: rgba(255,255,255,0.5);
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-family: inherit;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+.addBtn:hover {
+  background: rgba(139,92,246,0.1);
+  border-color: rgba(139,92,246,0.4);
+  color: rgba(255,255,255,0.8);
+}
+.addPlus { font-size: 1.1rem; color: #a78bfa; font-weight: 600; }
+
+/* Inline create form */
+.createForm {
+  width: 100%;
+  max-width: 440px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 20px;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  backdrop-filter: blur(10px);
+}
+.createHeading {
+  font-size: 1rem;
+  font-weight: 700;
+  color: rgba(255,255,255,0.8);
+  margin: 0;
+  text-align: center;
+}
+.input {
+  background: rgba(255,255,255,0.07);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px;
+  padding: 11px 16px;
+  color: #fff;
+  font-size: 0.95rem;
+  outline: none;
+  font-family: inherit;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  text-align: center;
+}
+.input::placeholder { color: rgba(255,255,255,0.3); }
+.input:focus {
+  border-color: rgba(139,92,246,0.6);
+  box-shadow: 0 0 0 3px rgba(139,92,246,0.15);
+}
+
+.pickRow {
+  display: flex;
+  gap: 20px;
+  justify-content: center;
+}
+.pickLabel {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: rgba(255,255,255,0.35);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 8px;
+  text-align: center;
+}
+.emojiGrid { display: flex; flex-wrap: wrap; gap: 5px; max-width: 200px; }
+.emojiBtn {
+  width: 34px;
+  height: 34px;
+  background: rgba(255,255,255,0.06);
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  font-size: 1.1rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s, background 0.15s, transform 0.15s;
+}
+.emojiBtn:hover { background: rgba(255,255,255,0.12); transform: scale(1.08); }
+.emojiBtnActive { border-color: #a78bfa; background: rgba(139,92,246,0.2); }
+
+.colorRow { display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; }
+.colorDot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.colorDot:hover { transform: scale(1.15); }
+.colorDotActive { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,0.25); }
+
+.createActions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+.cancelBtn {
+  background: none;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 12px;
+  padding: 9px 22px;
+  color: rgba(255,255,255,0.5);
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-family: inherit;
+  transition: background 0.2s, color 0.2s;
+}
+.cancelBtn:hover { background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.8); }
+.createBtn {
+  background: linear-gradient(135deg, #7c3aed, #6366f1);
+  border: none;
+  border-radius: 12px;
+  padding: 9px 24px;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: opacity 0.2s, transform 0.15s;
+  box-shadow: 0 4px 16px rgba(139,92,246,0.4);
+}
+.createBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+.createBtn:not(:disabled):hover { opacity: 0.9; transform: scale(1.03); }

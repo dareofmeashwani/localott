@@ -1,0 +1,661 @@
+import os
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Cookie, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel
+
+import config
+import downloader
+import metadata
+import playlist as playlist_mod
+import profiles as profile_store
+import scan_service
+import scanner
+import storage
+import thumbnails
+import watcher
+import yt_downloader
+
+
+def _active_paths() -> list[str]:
+    """Stored paths take priority over .env defaults."""
+    return storage.get_paths() or config.VIDEO_PATHS
+
+
+# ── lifespan ──────────────────────────────────────────────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Ensure downloads folder is always part of the library paths
+    dl_dir = str(downloader.downloads_dir())
+    _stored = storage.get_paths() or list(config.VIDEO_PATHS)
+    if dl_dir not in _stored:
+        storage.set_paths(_stored + [dl_dir])
+
+    paths = _active_paths()
+
+    if metadata.exists():
+        cached       = metadata.load()
+        cached_paths = set(cached.get("scanned_paths", []))
+        active_set   = set(paths)
+
+        # Load cache synchronously — just JSON, done in milliseconds
+        filtered = {
+            k: v for k, v in cached.get("videos", {}).items()
+            if v.get("base_path") in active_set
+            and scanner.is_real_video(Path(v["path"]), v.get("size", 0))
+        }
+        scanner.load_db(filtered)
+        print(f"[startup] Loaded {len(filtered)} videos from metadata cache")
+
+        new_paths = [p for p in paths if p not in cached_paths]
+        # Always rescan the downloads dir — new files may arrive between restarts
+        if dl_dir in paths and dl_dir not in new_paths:
+            new_paths = list(new_paths) + [dl_dir]
+        if new_paths:
+            print(f"[startup] Scanning {len(new_paths)} new path(s) in background…")
+            scan_service.run_update(paths, added=new_paths, restart_watcher=False)
+        else:
+            scan_service.preload_bg()
+    else:
+        print(f"[startup] No cache — scanning {len(paths)} path(s) in background…")
+        scan_service.run_full(paths, restart_watcher=False)
+
+    watcher.start(paths)
+
+    if not profile_store.get_all():
+        profile_store.create("Default", "#7c3aed", "🎬")
+        print("[startup] Created default profile")
+
+    yield
+    watcher.stop()
+
+
+app = FastAPI(title="VedioKart OTT API", version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _parse_range(header: str, file_size: int) -> tuple[int, int]:
+    """Parse 'bytes=start-end' header."""
+    parts = header.replace("bytes=", "").split("-")
+    start = int(parts[0]) if parts[0] else 0
+    end   = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+    return start, min(end, file_size - 1)
+
+
+def _svg_placeholder(title: str, video_id: str) -> Response:
+    hue = int(video_id[:4], 16) % 360
+    safe_title = title[:30].replace("<", "&lt;").replace(">", "&gt;")
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="hsl({hue},60%,25%)"/>
+      <stop offset="100%" stop-color="hsl({(hue+40)%360},60%,15%)"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#g)"/>
+  <text x="160" y="80" fill="rgba(255,255,255,0.15)" font-size="64"
+        text-anchor="middle" font-family="sans-serif">▶</text>
+  <text x="160" y="145" fill="rgba(255,255,255,0.85)" font-size="14"
+        text-anchor="middle" font-family="sans-serif">{safe_title}</text>
+</svg>"""
+    return Response(content=svg, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ── scan / settings ───────────────────────────────────────────────────────────
+
+@app.get("/")
+def root():
+    return {"message": "VedioKart OTT API", "total_videos": len(scanner.all_videos())}
+
+
+@app.get("/api/scan-status")
+def scan_status():
+    return {"scanning": scan_service.is_scanning(), "videos_found": len(scanner.all_videos())}
+
+
+@app.post("/api/refresh")
+def refresh():
+    if scan_service.is_scanning():
+        return {"message": "Scan already in progress", "scanning": True}
+    scan_service.run_full(_active_paths())
+    return {"message": "Rescan started", "scanning": True}
+
+
+class SettingsBody(BaseModel):
+    video_paths: list[str]
+
+
+@app.get("/api/settings")
+def get_settings():
+    return {"video_paths": _active_paths()}
+
+
+@app.post("/api/settings")
+def save_settings(body: SettingsBody):
+    new_paths = [p.strip() for p in body.video_paths if p.strip()]
+    old_paths = storage.get_paths() or config.VIDEO_PATHS
+
+    old_set = set(old_paths)
+    new_set = set(new_paths)
+    added   = [p for p in new_paths if p not in old_set]
+    removed = [p for p in old_paths if p not in new_set]
+
+    storage.set_paths(new_paths)
+    scan_service.run_update(new_paths, added=added, removed=removed)
+
+    return {
+        "video_paths":   new_paths,
+        "paths_added":   len(added),
+        "paths_removed": len(removed),
+        "scanning":      bool(added or removed),
+    }
+
+
+# ── filesystem / library browse ───────────────────────────────────────────────
+
+@app.get("/api/fs/browse")
+def browse_fs(path: str = ""):
+    """Return subdirectories of the given path for the filesystem picker."""
+    root = Path(path) if path else Path.home()
+    if not root.exists() or not root.is_dir():
+        raise HTTPException(404, "Path not found or not a directory")
+
+    entries = []
+    try:
+        for item in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+            if item.is_dir() and not item.name.startswith('.'):
+                entries.append({"name": item.name, "path": str(item)})
+    except PermissionError:
+        pass
+
+    parent = str(root.parent) if root.parent != root else None
+    return {"path": str(root), "parent": parent, "entries": entries}
+
+
+@app.get("/api/browse")
+def browse_library(path: str = ""):
+    """File-explorer browse of the video library (folders + video files only)."""
+    configured     = _active_paths()
+    configured_set = set(configured)
+
+    def _has_videos(folder: Path) -> bool:
+        prefix = str(folder) + os.sep
+        return any(v["path"].startswith(prefix) for v in scanner.all_videos())
+
+    if not path:
+        entries = [
+            {"type": "folder", "name": Path(p).name or p, "path": p, "is_root": True}
+            for p in configured
+            if Path(p).is_dir() and _has_videos(Path(p))
+        ]
+        return {"path": "", "parent": None, "entries": entries}
+
+    root = Path(path)
+    if not root.exists() or not root.is_dir():
+        raise HTTPException(404, "Path not found or not a directory")
+
+    def _under_root(p: Path) -> bool:
+        if str(p) in configured_set:
+            return True
+        for r in configured_set:
+            try:
+                p.relative_to(r)
+                return True
+            except ValueError:
+                pass
+        return False
+
+    if not _under_root(root):
+        raise HTTPException(403, "Path is outside registered library paths")
+
+    library_root = next(
+        (r for r in configured_set if str(root) == r or str(root).startswith(r + os.sep)),
+        str(root),
+    )
+    parent = "" if str(root) in configured_set else str(root.parent)
+
+    entries = []
+    try:
+        for item in root.iterdir():
+            if item.name.startswith('.'):
+                continue
+            if item.is_dir():
+                if _has_videos(item):
+                    try:
+                        folder_mtime = item.stat().st_mtime
+                    except OSError:
+                        folder_mtime = 0
+                    entries.append({"type": "folder", "name": item.name,
+                                    "path": str(item), "mtime": folder_mtime})
+            elif item.is_file() and item.suffix.lower() in scanner.VIDEO_EXTENSIONS:
+                vid_id = scanner.file_to_id(str(item))
+                video  = scanner.by_id(vid_id)
+                if video:
+                    entries.append({"type": "video", **video})
+                else:
+                    try:
+                        stat = item.stat()
+                    except OSError:
+                        continue
+                    if not scanner.is_real_video(item, stat.st_size):
+                        continue
+                    entries.append({
+                        "type":      "video",
+                        "id":        vid_id,
+                        "name":      item.name,
+                        "filename":  item.name,
+                        "path":      str(item),
+                        "title":     scanner.file_to_title(item.stem),
+                        "extension": item.suffix.lstrip(".").lower(),
+                        "size_mb":   round(stat.st_size / (1024 * 1024), 1),
+                        "mtime":     stat.st_mtime,
+                        "duration":  None,
+                        "category":  "",
+                    })
+    except PermissionError:
+        pass
+
+    folder_entries = sorted(
+        [e for e in entries if e["type"] == "folder"],
+        key=lambda e: e.get("mtime", 0), reverse=True,
+    )
+    video_entries = [e for e in entries if e["type"] == "video"]
+    # Only use folder-name fallback for subdirectories, not root library paths
+    folder_name = None if str(root) in configured_set else root.name
+    grouped = playlist_mod.detect(video_entries, folder_name=folder_name)
+
+    def _entry_mtime(e):
+        if e["type"] == "playlist":
+            return max((v.get("mtime", 0) for v in e.get("videos", [])), default=0)
+        return e.get("mtime", 0)
+
+    grouped.sort(key=_entry_mtime, reverse=True)
+    return {"path": str(root), "parent": parent, "library_root": library_root,
+            "entries": folder_entries + grouped}
+
+
+# ── videos ────────────────────────────────────────────────────────────────────
+
+@app.get("/api/categories")
+def list_categories():
+    return {"categories": scanner.categories()}
+
+
+@app.get("/api/playlists")
+def list_playlists():
+    from collections import defaultdict
+    active_set = set(_active_paths())
+    by_dir: dict[str, list] = defaultdict(list)
+    for v in scanner.all_videos():
+        by_dir[str(Path(v["path"]).parent)].append(v)
+    result = []
+    for dir_path, dir_vids in by_dir.items():
+        # Only use folder-name fallback for subdirectories, not root library paths
+        folder_name = None if dir_path in active_set else Path(dir_path).name
+        for entry in playlist_mod.detect(dir_vids, folder_name=folder_name):
+            if entry["type"] == "playlist":
+                result.append(entry)
+    result.sort(
+        key=lambda p: max((v.get("mtime", 0) for v in p.get("videos", [])), default=0),
+        reverse=True,
+    )
+    return {"playlists": result}
+
+
+@app.get("/api/videos")
+def list_videos(
+    category: str | None = None,
+    limit: int = Query(default=24, le=10000),
+    offset: int = Query(default=0, ge=0),
+):
+    videos = scanner.by_category(category) if category else scanner.all_videos()
+    videos = sorted(videos, key=lambda v: v.get("mtime", 0), reverse=True)
+    return {"total": len(videos), "offset": offset, "limit": limit,
+            "videos": videos[offset: offset + limit]}
+
+
+@app.get("/api/videos/featured")
+def featured():
+    all_v = sorted(scanner.all_videos(), key=lambda v: v.get("mtime", 0), reverse=True)
+    return {"videos": all_v[:8]}
+
+
+@app.get("/api/videos/search")
+def search_videos(q: str = Query(..., min_length=1)):
+    results = scanner.search(q)
+    return {"query": q, "total": len(results), "videos": results}
+
+
+@app.get("/api/videos/{video_id}")
+def get_video(video_id: str):
+    video = scanner.by_id(video_id)
+    if not video:
+        raise HTTPException(404, "Video not found")
+    dur   = scanner.load_duration(video_id)
+    video = {**video, "duration": dur}
+    related = [v for v in scanner.by_category(video["category"]) if v["id"] != video_id][:6]
+    return {"video": video, "related": related}
+
+
+# ── thumbnails ────────────────────────────────────────────────────────────────
+
+@app.get("/api/thumbnail/{video_id}")
+def get_thumbnail(video_id: str, regen: bool = False):
+    video = scanner.by_id(video_id)
+    if not video:
+        raise HTTPException(404, "Video not found")
+
+    cache_path = thumbnails.THUMB_DIR / f"{video_id}.jpg"
+
+    if regen and cache_path.exists():
+        cache_path.unlink()
+
+    if cache_path.exists():
+        return FileResponse(
+            str(cache_path),
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=604800"},
+        )
+
+    # Not cached yet — generate in background and return placeholder immediately.
+    # Use no-store so the browser retries next time and picks up the real thumbnail.
+    thumbnails.extract_bg(video_id, video["path"], cache_path)
+    resp = _svg_placeholder(video["title"], video_id)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.delete("/api/thumbnail-cache")
+def clear_thumbnail_cache():
+    """Delete all cached thumbnails so they are regenerated on next request."""
+    deleted = sum(1 for f in thumbnails.THUMB_DIR.glob("*.jpg") if (f.unlink() or True))
+    return {"deleted": deleted}
+
+
+# ── video streaming ───────────────────────────────────────────────────────────
+
+@app.get("/api/stream/{video_id}")
+async def stream_video(video_id: str, request: Request):
+    video = scanner.by_id(video_id)
+    if not video:
+        raise HTTPException(404, "Video not found")
+
+    file_path = video["path"]
+    if not os.path.isfile(file_path):
+        raise HTTPException(404, "File missing from disk")
+
+    file_size   = os.path.getsize(file_path)
+    mime        = video["mime_type"]
+    range_header = request.headers.get("range")
+
+    if not range_header:
+        return FileResponse(
+            file_path,
+            media_type=mime,
+            headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
+        )
+
+    start, end = _parse_range(range_header, file_size)
+    chunk_len  = end - start + 1
+
+    async def _stream():
+        with open(file_path, "rb") as f:
+            f.seek(start)
+            remaining = chunk_len
+            while remaining > 0:
+                data = f.read(min(65536, remaining))
+                if not data:
+                    break
+                remaining -= len(data)
+                yield data
+
+    return StreamingResponse(
+        _stream(),
+        status_code=206,
+        media_type=mime,
+        headers={
+            "Content-Range":  f"bytes {start}-{end}/{file_size}",
+            "Accept-Ranges":  "bytes",
+            "Content-Length": str(chunk_len),
+        },
+    )
+
+
+# ── profiles ──────────────────────────────────────────────────────────────────
+
+_PROFILE_COOKIE = "vk_profile"
+
+
+class CreateProfileBody(BaseModel):
+    name: str
+    color: str = "#7c3aed"
+    avatar: str = "🎬"
+
+
+@app.get("/api/profiles/active")
+def get_active_profile(vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        return {"profile": None}
+    return {"profile": profile_store.get_by_id(vk_profile)}
+
+
+@app.get("/api/profiles")
+def list_profiles():
+    return {"profiles": profile_store.get_all()}
+
+
+@app.post("/api/profiles")
+def create_profile(body: CreateProfileBody, response: Response):
+    p = profile_store.create(body.name, body.color, body.avatar)
+    response.set_cookie(_PROFILE_COOKIE, p["id"], max_age=365 * 24 * 3600,
+                        samesite="lax", httponly=False, path="/")
+    return p
+
+
+@app.post("/api/profiles/{profile_id}/select")
+def select_profile(profile_id: str, response: Response):
+    if not profile_store.get_by_id(profile_id):
+        raise HTTPException(404, "Profile not found")
+    response.set_cookie(_PROFILE_COOKIE, profile_id, max_age=365 * 24 * 3600,
+                        samesite="lax", httponly=False, path="/")
+    return {"selected": profile_id}
+
+
+@app.delete("/api/profiles/{profile_id}")
+def delete_profile(profile_id: str, response: Response,
+                   vk_profile: str | None = Cookie(default=None)):
+    if not profile_store.delete(profile_id):
+        raise HTTPException(404, "Profile not found")
+    if vk_profile == profile_id:
+        response.delete_cookie(_PROFILE_COOKIE, path="/")
+    return {"ok": True}
+
+
+# ── progress ──────────────────────────────────────────────────────────────────
+
+class ProgressBody(BaseModel):
+    position: float
+    duration: float
+
+
+@app.get("/api/progress/all")
+def get_all_progress(vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        return {"progress": {}}
+    return {"progress": profile_store.get_all_progress(vk_profile)}
+
+
+@app.get("/api/progress/{video_id}")
+def get_progress(video_id: str, vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        return {"progress": None, "in_watchlist": False}
+    wl = profile_store.get_watchlist(vk_profile)
+    return {
+        "progress":     profile_store.get_progress(vk_profile, video_id),
+        "in_watchlist": video_id in wl,
+    }
+
+
+@app.post("/api/progress/{video_id}")
+def save_progress(video_id: str, body: ProgressBody,
+                  vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        raise HTTPException(401, "No active profile")
+    try:
+        entry = profile_store.save_progress(vk_profile, video_id, body.position, body.duration)
+    except ValueError:
+        raise HTTPException(404, "Profile not found")
+    return {"progress": entry}
+
+
+@app.delete("/api/progress/{video_id}")
+def delete_progress(video_id: str, vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        raise HTTPException(401, "No active profile")
+    profile_store.delete_progress(vk_profile, video_id)
+    return {"ok": True}
+
+
+@app.delete("/api/continue-watching/{video_id}")
+def dismiss_from_cw(video_id: str, vk_profile: str | None = Cookie(default=None)):
+    """Hide a video from Continue Watching without erasing its progress."""
+    if not vk_profile:
+        raise HTTPException(401, "No active profile")
+    profile_store.hide_from_cw(vk_profile, video_id)
+    return {"ok": True}
+
+
+@app.get("/api/continue-watching")
+def continue_watching(vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        return {"items": []}
+    items  = profile_store.get_continue_watching(vk_profile)
+    result = []
+    for item in items[:20]:
+        video = scanner.by_id(item["video_id"])
+        if video:
+            progress = {k: v for k, v in item.items() if k != "video_id"}
+            result.append({**video, "progress": progress})
+    return {"items": result}
+
+
+# ── watchlist ─────────────────────────────────────────────────────────────────
+
+@app.get("/api/watchlist")
+def get_watchlist(vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        return {"videos": []}
+    video_ids = profile_store.get_watchlist(vk_profile)
+    videos = [v for vid in reversed(video_ids) if (v := scanner.by_id(vid))]
+    return {"videos": videos}
+
+
+@app.post("/api/watchlist/{video_id}")
+def add_to_watchlist(video_id: str, vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        raise HTTPException(401, "No active profile")
+    profile_store.add_to_watchlist(vk_profile, video_id)
+    return {"ok": True}
+
+
+@app.delete("/api/watchlist/{video_id}")
+def remove_from_watchlist(video_id: str, vk_profile: str | None = Cookie(default=None)):
+    if not vk_profile:
+        raise HTTPException(401, "No active profile")
+    profile_store.remove_from_watchlist(vk_profile, video_id)
+    return {"ok": True}
+
+
+# ── downloads ─────────────────────────────────────────────────────────────────
+
+class DownloadBody(BaseModel):
+    url: str
+
+
+@app.post("/api/downloads")
+def add_download(body: DownloadBody):
+    if not body.url.strip():
+        raise HTTPException(400, "URL is required")
+
+    item = downloader.add(body.url.strip())
+
+    dl_dir = str(downloader.downloads_dir())
+    current_paths = storage.get_paths() or config.VIDEO_PATHS
+    if dl_dir not in current_paths:
+        new_paths = list(current_paths) + [dl_dir]
+        storage.set_paths(new_paths)
+        scan_service.run_add_one(new_paths, [dl_dir])
+
+    return item
+
+
+@app.post("/api/downloads/youtube")
+def add_youtube_download(body: DownloadBody):
+    url = body.url.strip()
+    if not url:
+        raise HTTPException(400, "URL is required")
+    if "youtube.com" not in url and "youtu.be" not in url:
+        raise HTTPException(400, "URL must be a YouTube link")
+
+    item = yt_downloader.add(url)
+
+    # Ensure downloads folder is in library paths
+    dl_dir = str(downloader.downloads_dir())
+    current_paths = storage.get_paths() or config.VIDEO_PATHS
+    if dl_dir not in current_paths:
+        new_paths = list(current_paths) + [dl_dir]
+        storage.set_paths(new_paths)
+        scan_service.run_add_one(new_paths, [dl_dir])
+
+    return item
+
+
+@app.get("/api/downloads")
+def list_downloads():
+    combined = downloader.get_all() + yt_downloader.get_all()
+    combined.sort(key=lambda d: d.get("added_at", ""), reverse=True)
+    return {"downloads": combined}
+
+
+@app.delete("/api/downloads/{item_id}")
+def delete_download(item_id: str):
+    if downloader.remove(item_id):
+        return {"ok": True}
+    if yt_downloader.remove(item_id):
+        return {"ok": True}
+    raise HTTPException(404, "Download not found")
+
+
+@app.post("/api/downloads/{item_id}/retry")
+def retry_download(item_id: str):
+    if downloader.retry(item_id):
+        return {"ok": True}
+    if yt_downloader.retry(item_id):
+        return {"ok": True}
+    raise HTTPException(404, "Download not found or not in error state")
+
+
+@app.post("/api/downloads/{item_id}/items/{sub_id}/retry")
+def retry_sub_download(item_id: str, sub_id: str):
+    if yt_downloader.retry_sub(item_id, sub_id):
+        return {"ok": True}
+    raise HTTPException(404, "Sub-item not found or not in error state")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host=config.HOST, port=config.PORT, reload=True)

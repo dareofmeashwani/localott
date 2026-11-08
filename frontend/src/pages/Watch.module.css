@@ -1,0 +1,441 @@
+.state {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text2);
+  padding-top: var(--nav-h);
+}
+
+.page { padding-bottom: 4rem; }
+
+/* ── Player ─────────────────────────────────────────────────────────── */
+.playerWrap {
+  position: relative;
+  background: #000;
+  width: 100%;
+  line-height: 0;
+}
+.playerWrap::after {
+  content: '';
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 80px;
+  background: linear-gradient(to top, var(--bg), transparent);
+  pointer-events: none;
+}
+
+.player {
+  width: 100%;
+  max-height: 72vh;
+  display: block;
+  outline: none;
+}
+
+/* ── Body ────────────────────────────────────────────────────────────── */
+.body {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 2rem;
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 1.75rem 2.5rem 0;
+}
+@media (max-width: 900px) {
+  .body { grid-template-columns: 1fr; }
+}
+
+/* ── Info ────────────────────────────────────────────────────────────── */
+.catBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(139,92,246,0.12);
+  border: 1px solid rgba(139,92,246,0.25);
+  color: var(--accent2);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 20px;
+  margin-bottom: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+}
+
+.title {
+  font-size: 1.8rem;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  margin-bottom: 0.6rem;
+  background: linear-gradient(180deg, #fff 50%, rgba(255,255,255,0.65));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+  color: var(--text2);
+  font-size: 0.88rem;
+}
+.metaChip {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent2);
+}
+.metaSep { color: var(--text3); }
+.filename {
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 0.78rem;
+  color: var(--text3);
+  word-break: break-all;
+}
+
+.shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-top: 1rem;
+  font-size: 0.78rem;
+  color: var(--text3);
+}
+
+.pathRow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 0.75rem;
+  padding: 8px 12px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.pathLabel {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+.pathValue {
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 0.78rem;
+  color: var(--text2);
+  word-break: break-all;
+  line-height: 1.5;
+}
+kbd {
+  background: var(--bg3);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 0.75rem;
+  color: var(--text2);
+  font-family: inherit;
+}
+
+/* ── Related ─────────────────────────────────────────────────────────── */
+.relHeading {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text2);
+  margin-bottom: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.relGrid { display: flex; flex-direction: column; gap: 10px; }
+
+/* ── Resume overlay ──────────────────────────────────────────────────── */
+.resumeOverlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  backdrop-filter: blur(6px);
+}
+.resumeBox {
+  background: var(--bg2);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 30px 40px 38px;
+  text-align: center;
+  max-width: 360px;
+  box-shadow: 0 30px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.04);
+  animation: scaleIn 0.22s cubic-bezier(0.34,1.56,0.64,1);
+}
+@keyframes scaleIn { from { transform: scale(0.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.resumeIcon { font-size: 2.2rem; margin-bottom: 12px; }
+.resumeText {
+  font-size: 1rem;
+  color: var(--text2);
+  margin-bottom: 22px;
+  line-height: 1.5;
+}
+.resumeText strong { color: var(--text); font-weight: 700; }
+.resumeActions { display: flex; gap: 12px; justify-content: center; }
+.resumeBtn {
+  background: var(--grad);
+  border: none;
+  border-radius: 12px;
+  padding: 10px 26px;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: opacity 0.2s, transform 0.15s;
+  position: relative;
+}
+.resumeBtn:hover { opacity: 0.9; transform: scale(1.03); }
+
+/* Countdown bar below the action buttons */
+.countdownBar {
+  position: relative;
+  margin-top: 18px;
+  height: 3px;
+  background: rgba(255,255,255,0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.countdownFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #8b5cf6, #ec4899);
+  border-radius: 2px;
+  transition: width 0.9s linear;
+}
+.countdownLabel {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.72rem;
+  color: var(--text3);
+  white-space: nowrap;
+}
+.startOverBtn {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  padding: 10px 22px;
+  color: var(--text2);
+  font-size: 0.92rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.2s, color 0.2s;
+}
+.startOverBtn:hover { background: rgba(255,255,255,0.08); color: var(--text); }
+
+/* ── Watchlist button ────────────────────────────────────────────────── */
+.watchlistBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 3px 11px;
+  color: var(--text2);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+  vertical-align: middle;
+}
+.watchlistBtn:hover {
+  background: rgba(139,92,246,0.1);
+  border-color: rgba(139,92,246,0.3);
+  color: var(--accent2);
+}
+.watchlistActive {
+  background: rgba(139,92,246,0.12);
+  border-color: rgba(139,92,246,0.4);
+  color: var(--accent2);
+}
+
+/* ── Playlist prev/next nav overlays ─────────────────────────────────── */
+.plNav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,0.45);
+  border: none;
+  color: rgba(255,255,255,0.7);
+  font-size: 2.8rem;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 8;
+  opacity: 0;
+  transition: opacity 0.2s, background 0.2s, color 0.2s;
+  border-radius: 6px;
+}
+.playerWrap:hover .plNav { opacity: 1; }
+.plNav:hover { background: rgba(0,0,0,0.72); color: #fff; }
+.plNavPrev { left: 8px; }
+.plNavNext { right: 8px; }
+
+/* ── Auto-advance toast ───────────────────────────────────────────────── */
+.nextToast {
+  position: absolute;
+  bottom: 72px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(0,0,0,0.82);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px;
+  padding: 10px 16px;
+  backdrop-filter: blur(8px);
+  color: var(--text2);
+  font-size: 0.88rem;
+  z-index: 20;
+  animation: toastIn 0.2s cubic-bezier(0.34,1.56,0.64,1);
+}
+@keyframes toastIn { from { opacity: 0; transform: translateY(8px) scale(0.95); } to { opacity: 1; transform: none; } }
+.nextToastCancel {
+  background: rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 8px;
+  padding: 4px 12px;
+  color: var(--text);
+  font-size: 0.82rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s;
+}
+.nextToastCancel:hover { background: rgba(255,255,255,0.18); }
+
+/* ── Playlist tray ───────────────────────────────────────────────────── */
+.playlistTray {
+  background: var(--bg2);
+  border-bottom: 1px solid var(--glass-border);
+}
+.trayHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px 6px;
+}
+.trayTitle {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.trayPos {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent2);
+  background: rgba(139,92,246,0.12);
+  border: 1px solid rgba(139,92,246,0.2);
+  padding: 2px 10px;
+  border-radius: 20px;
+}
+.trayScroll {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 6px 14px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,0.12) transparent;
+}
+.trayScroll::-webkit-scrollbar { height: 4px; }
+.trayScroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 2px; }
+
+.trayItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  flex-shrink: 0;
+  width: 130px;
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  padding: 6px 6px 8px;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--text2);
+  transition: background 0.15s, border-color 0.15s;
+  text-align: left;
+  position: relative;
+}
+.trayItem:hover { background: var(--glass); border-color: var(--glass-border); }
+.trayItemActive {
+  border-color: rgba(139,92,246,0.5);
+  background: rgba(139,92,246,0.08);
+}
+.trayItemActive .trayName { color: #fff; }
+
+.trayIndex {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0,0,0,0.6);
+  border-radius: 4px;
+  padding: 1px 5px;
+  z-index: 1;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+.trayThumb {
+  width: 100%;
+  height: 66px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--bg3);
+  display: block;
+}
+.trayName {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  transition: color 0.15s;
+}
+
+/* Playlist position badge in meta row */
+.plPosBadge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent2);
+  background: rgba(139,92,246,0.1);
+  border: 1px solid rgba(139,92,246,0.2);
+  padding: 2px 9px;
+  border-radius: 20px;
+  white-space: nowrap;
+}

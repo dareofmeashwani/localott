@@ -1,0 +1,282 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.55);
+  z-index: 1000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s;
+  backdrop-filter: blur(3px);
+}
+.backdropVisible { opacity: 1; pointer-events: all; }
+
+.dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -48%) scale(0.96);
+  z-index: 1001;
+  width: min(480px, calc(100vw - 40px));
+  max-height: 82vh;
+  overflow-y: auto;
+  background: var(--bg2);
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  padding: 24px;
+  box-shadow: 0 30px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.04);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s, transform 0.25s cubic-bezier(0.34,1.56,0.64,1);
+}
+.dialogOpen {
+  opacity: 1;
+  pointer-events: all;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.headerTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.closeBtn {
+  background: none;
+  border: none;
+  color: var(--text3);
+  cursor: pointer;
+  padding: 5px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  transition: color 0.2s, background 0.2s;
+}
+.closeBtn:hover { color: var(--text); background: var(--glass); }
+
+.subtitle {
+  font-size: 0.8rem;
+  color: var(--text3);
+  margin-bottom: 20px;
+  line-height: 1.5;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.empty {
+  text-align: center;
+  color: var(--text3);
+  font-size: 0.85rem;
+  padding: 28px 16px;
+  line-height: 1.6;
+}
+
+.profileRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+.profileRow:hover {
+  background: rgba(255,255,255,0.06);
+  border-color: rgba(255,255,255,0.15);
+}
+.profileRowActive {
+  border-color: rgba(139,92,246,0.4);
+  background: rgba(139,92,246,0.08);
+}
+
+.avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+}
+
+.profileInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.profileName {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.activeBadge {
+  font-size: 0.7rem;
+  color: var(--accent2);
+  font-weight: 500;
+}
+
+.checkmark {
+  color: var(--accent2);
+  font-weight: 700;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.deleteBtn {
+  background: none;
+  border: none;
+  color: var(--text3);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transition: color 0.2s, background 0.2s, opacity 0.2s;
+}
+.profileRow:hover .deleteBtn { opacity: 1; }
+.deleteBtn:hover { color: #f87171; background: rgba(248,113,113,0.1); }
+
+/* ── Create form ─────────────────────────────────────────────────────────── */
+.createForm {
+  background: var(--bg3);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.createTitle {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text2);
+  margin: 0;
+}
+.nameInput {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  color: var(--text);
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  font-family: inherit;
+}
+.nameInput:focus {
+  border-color: rgba(139,92,246,0.5);
+  box-shadow: 0 0 0 3px rgba(139,92,246,0.12);
+}
+.pickerLabel {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--text3);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.avatarPicker { display: flex; flex-wrap: wrap; gap: 6px; }
+.avatarOption {
+  width: 38px;
+  height: 38px;
+  background: var(--glass);
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  font-size: 1.2rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.2s, background 0.2s, transform 0.15s;
+}
+.avatarOption:hover { background: rgba(255,255,255,0.08); transform: scale(1.05); }
+.avatarSelected { border-color: var(--accent2); background: rgba(139,92,246,0.15); }
+
+.colorPicker { display: flex; gap: 8px; flex-wrap: wrap; }
+.colorOption {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.colorOption:hover { transform: scale(1.18); }
+.colorSelected { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,0.3); }
+
+.createActions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+.cancelBtn {
+  background: none;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 8px 18px;
+  color: var(--text2);
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-family: inherit;
+  transition: background 0.2s;
+}
+.cancelBtn:hover { background: var(--glass); }
+.createBtn {
+  background: var(--grad);
+  border: none;
+  border-radius: 10px;
+  padding: 8px 18px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-family: inherit;
+  transition: opacity 0.2s, transform 0.15s;
+}
+.createBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+.createBtn:not(:disabled):hover { opacity: 0.9; transform: scale(1.02); }
+
+.addBtn {
+  width: 100%;
+  background: var(--glass);
+  border: 1px dashed rgba(255,255,255,0.18);
+  border-radius: 12px;
+  padding: 13px;
+  color: var(--text2);
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+.addBtn:hover {
+  background: rgba(139,92,246,0.08);
+  border-color: rgba(139,92,246,0.35);
+  color: var(--text);
+}
+.addPlus { font-size: 1.1rem; font-weight: 600; color: var(--accent2); }

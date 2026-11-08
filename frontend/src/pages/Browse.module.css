@@ -1,0 +1,453 @@
+.page {
+  padding: calc(var(--nav-h) + 2rem) 2rem 4rem;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+/* ── Header ──────────────────────────────────────────────────────────── */
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 1.75rem;
+  flex-wrap: wrap;
+}
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.backBtn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  color: var(--text2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.backBtn:hover {
+  background: rgba(255,255,255,0.08);
+  color: var(--text);
+  border-color: rgba(255,255,255,0.2);
+}
+.titleBlock { display: flex; flex-direction: column; gap: 3px; }
+.heading { font-size: 1.75rem; font-weight: 800; letter-spacing: -0.4px; line-height: 1.2; }
+
+/* Clickable breadcrumb path */
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  font-size: 0.78rem;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  max-width: 700px;
+  color: var(--text3);
+}
+.bcSegment { display: flex; align-items: center; }
+.bcSep {
+  margin: 0 2px;
+  color: var(--text3);
+  opacity: 0.5;
+  user-select: none;
+}
+.bcLink {
+  background: none;
+  border: none;
+  padding: 1px 3px;
+  border-radius: 4px;
+  color: var(--text3);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+.bcLink:hover {
+  color: #a78bfa;
+  background: rgba(139,92,246,0.1);
+}
+.bcCurrent {
+  color: var(--text2);
+  font-weight: 600;
+  padding: 1px 3px;
+}
+.bcDim {
+  color: var(--text3);
+  opacity: 0.45;
+  padding: 1px 3px;
+  user-select: none;
+}
+
+.stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+.statBadge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  color: var(--text2);
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 20px;
+}
+
+/* ── Explorer ─────────────────────────────────────────────────────────── */
+.explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.divider {
+  height: 1px;
+  background: var(--glass-border);
+  margin: 10px 0;
+}
+
+/* ── Folder row ──────────────────────────────────────────────────────── */
+.folderRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  transition: background 0.15s, border-color 0.15s;
+  color: var(--text);
+  font-family: inherit;
+}
+.folderRow:hover {
+  background: var(--glass);
+  border-color: var(--glass-border);
+}
+.folderRow:hover .rowName { color: #fff; }
+
+.folderIcon { flex-shrink: 0; display: flex; align-items: center; }
+
+/* ── Video row ───────────────────────────────────────────────────────── */
+.videoRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition: background 0.15s, border-color 0.15s;
+  color: var(--text);
+}
+.videoRow:hover {
+  background: var(--glass);
+  border-color: var(--glass-border);
+}
+.videoRow:hover .rowName { color: #fff; }
+.videoRow:hover .playArrow { opacity: 1; transform: translateX(2px); }
+
+.thumb {
+  width: 80px;
+  height: 45px;
+  object-fit: cover;
+  border-radius: 7px;
+  background: var(--bg3);
+  flex-shrink: 0;
+}
+.thumbPlaceholder {
+  width: 80px;
+  height: 45px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  color: rgba(255,255,255,0.25);
+}
+
+.videoInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.videoFile {
+  font-size: 0.72rem;
+  color: var(--text3);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Shared row name */
+.rowName {
+  flex: 1;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--text2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.15s;
+}
+
+/* Badges */
+.videoBadges {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+.badge {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text3);
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  padding: 2px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.extBadge {
+  color: var(--accent2);
+  background: rgba(139,92,246,0.1);
+  border-color: rgba(139,92,246,0.2);
+  font-weight: 700;
+}
+.sizeBadge { color: var(--text3); }
+
+.playArrow {
+  color: var(--text3);
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+/* ── Skeleton ─────────────────────────────────────────────────────────── */
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.skeletonRow {
+  height: 52px;
+  border-radius: 12px;
+  background: var(--glass);
+  animation: shimmer 1.6s ease-in-out infinite;
+  background-size: 400% 100%;
+  background-image: linear-gradient(90deg,
+    var(--glass) 0%, rgba(255,255,255,0.06) 50%, var(--glass) 100%);
+}
+@keyframes shimmer {
+  0%   { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* ── States ───────────────────────────────────────────────────────────── */
+.emptyState, .errorState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 60px 20px;
+  color: var(--text3);
+  text-align: center;
+}
+.emptyIcon { font-size: 2.5rem; }
+.errorIcon { font-size: 1.8rem; color: #f87171; }
+.errorState code {
+  font-size: 0.78rem;
+  background: var(--glass);
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: var(--text2);
+  max-width: 500px;
+  word-break: break-all;
+}
+
+/* ── Playlist rows ─────────────────────────────────────────────────────── */
+.playlistGroup {
+  border: 1px solid transparent;
+  border-radius: 12px;
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+.playlistGroup:has(.playlistRow:hover),
+.playlistGroup:focus-within {
+  border-color: rgba(139,92,246,0.2);
+}
+
+.playlistRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 10px;
+  background: rgba(139,92,246,0.04);
+  transition: background 0.15s;
+}
+.playlistRow:hover { background: rgba(139,92,246,0.08); }
+
+.playlistExpand {
+  flex-shrink: 0;
+  width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 8px;
+  background: rgba(139,92,246,0.12);
+  border: 1px solid rgba(139,92,246,0.2);
+  color: var(--accent2);
+  cursor: pointer;
+  transition: background 0.15s;
+  padding: 0;
+}
+.playlistExpand:hover { background: rgba(139,92,246,0.22); }
+
+.playlistMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.plBadge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--accent2);
+  background: rgba(139,92,246,0.12);
+  border: 1px solid rgba(139,92,246,0.2);
+  padding: 1px 7px;
+  border-radius: 20px;
+}
+
+.playAllBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  background: var(--grad);
+  border: none;
+  border-radius: 8px;
+  padding: 7px 14px;
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 0.15s, transform 0.1s;
+}
+.playAllBtn:hover { opacity: 0.88; transform: scale(1.03); }
+
+.expandChevron {
+  flex-shrink: 0;
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 6px;
+  background: none;
+  border: none;
+  color: var(--text3);
+  cursor: pointer;
+  transition: color 0.15s, transform 0.2s;
+  padding: 0;
+}
+.expandChevron:hover { color: var(--text2); }
+.expandChevronOpen { transform: rotate(90deg); }
+
+/* Expanded playlist video list */
+.playlistVideos {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid rgba(139,92,246,0.1);
+  background: rgba(0,0,0,0.15);
+}
+
+.plVideoRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px 8px 10px;
+  border: none;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+  background: transparent;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  font-family: inherit;
+  transition: background 0.12s;
+  user-select: none;
+}
+.plVideoRow:last-child { border-bottom: none; }
+.plVideoRow:hover { background: rgba(139,92,246,0.06); }
+.plVideoRow:hover .rowName { color: #fff; }
+.plVideoRow:hover .playArrow { opacity: 1; transform: translateX(2px); }
+.plVideoRow:focus-visible {
+  outline: 2px solid rgba(139,92,246,0.5);
+  outline-offset: -2px;
+  background: rgba(139,92,246,0.06);
+}
+
+.plIndex {
+  flex-shrink: 0;
+  width: 22px;
+  text-align: right;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text3);
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+
+/* ── Watchlist row button (Browse video rows & playlist Save all) ─────────── */
+.wlRowBtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: var(--text3);
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  opacity: 0;
+}
+.videoRow:hover .wlRowBtn,
+.plVideoRow:hover .wlRowBtn { opacity: 1; }
+.wlRowBtn:hover {
+  background: rgba(139,92,246,0.1);
+  border-color: rgba(139,92,246,0.25);
+  color: #a78bfa;
+}
+.wlRowBtnActive {
+  opacity: 1 !important;
+  color: #a78bfa !important;
+  background: rgba(139,92,246,0.1) !important;
+  border-color: rgba(139,92,246,0.3) !important;
+}
+/* Playlist "Save all" is always visible */
+.playlistRow .wlRowBtn { opacity: 1; }

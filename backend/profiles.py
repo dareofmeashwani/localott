@@ -1,0 +1,188 @@
+"""
+Profiles storage — per-profile watch progress and watchlist.
+All data lives in data/profiles.json, protected by a threading.Lock.
+Writes are atomic (tmp → rename).
+"""
+
+import json
+import threading
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+_FILE = Path(__file__).parent / "data" / "profiles.json"
+_lock = threading.Lock()
+
+
+def _ensure_dir() -> None:
+    _FILE.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _read() -> dict:
+    """Read from disk. Caller must hold _lock."""
+    if _FILE.exists():
+        try:
+            return json.loads(_FILE.read_text())
+        except Exception as e:
+            print(f"[profiles] Corrupt profiles file, resetting: {e}")
+    return {"profiles": {}}
+
+
+def _write(data: dict) -> None:
+    """Atomically write to disk. Caller must hold _lock."""
+    _ensure_dir()
+    tmp = _FILE.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False))
+        tmp.replace(_FILE)
+    except Exception as e:
+        tmp.unlink(missing_ok=True)
+        print(f"[profiles] Failed to save: {e}")
+        raise
+
+
+# ── profile CRUD ─────────────────────────────────────────────────────────────
+
+def get_all() -> list[dict]:
+    with _lock:
+        return list(_read().get("profiles", {}).values())
+
+
+def get_by_id(profile_id: str) -> dict | None:
+    with _lock:
+        return _read().get("profiles", {}).get(profile_id)
+
+
+def create(name: str, color: str = "#7c3aed", avatar: str = "🎬") -> dict:
+    with _lock:
+        data = _read()
+        pid  = str(uuid.uuid4())[:8]
+        profile = {
+            "id": pid, "name": name, "color": color, "avatar": avatar,
+            "created_at": datetime.now().isoformat(), "progress": {}, "watchlist": [],
+        }
+        data["profiles"][pid] = profile
+        _write(data)
+        return dict(profile)
+
+
+def delete(profile_id: str) -> bool:
+    with _lock:
+        data = _read()
+        if profile_id not in data.get("profiles", {}):
+            return False
+        del data["profiles"][profile_id]
+        _write(data)
+        return True
+
+
+# ── progress ──────────────────────────────────────────────────────────────────
+
+def save_progress(profile_id: str, video_id: str, position: float, duration: float) -> dict:
+    with _lock:
+        data = _read()
+        if profile_id not in data.get("profiles", {}):
+            raise ValueError("Profile not found")
+        completed = duration > 0 and (position / duration) >= 0.9
+        entry = {
+            "position":   round(position, 2),
+            "duration":   round(duration, 2),
+            "percent":    round((position / duration * 100) if duration > 0 else 0),
+            "completed":  completed,
+            "updated_at": datetime.now().isoformat(),
+        }
+        profile = data["profiles"][profile_id]
+        profile.setdefault("progress", {})[video_id] = entry
+        # Un-hide from CW when the user watches again
+        hidden = profile.setdefault("hidden_cw", [])
+        if video_id in hidden:
+            hidden.remove(video_id)
+        _write(data)
+        return dict(entry)
+
+
+def get_progress(profile_id: str, video_id: str) -> dict | None:
+    with _lock:
+        p = _read().get("profiles", {}).get(profile_id)
+        return p.get("progress", {}).get(video_id) if p else None
+
+
+def get_all_progress(profile_id: str) -> dict:
+    with _lock:
+        p = _read().get("profiles", {}).get(profile_id)
+        return dict(p.get("progress", {})) if p else {}
+
+
+def get_continue_watching(profile_id: str) -> list[dict]:
+    with _lock:
+        p = _read().get("profiles", {}).get(profile_id)
+        if not p:
+            return []
+        hidden = set(p.get("hidden_cw", []))
+        items = [
+            {"video_id": vid, **info}
+            for vid, info in p.get("progress", {}).items()
+            if not info.get("completed", False)
+            and info.get("position", 0) > 5
+            and vid not in hidden
+        ]
+    return sorted(items, key=lambda x: x.get("updated_at", ""), reverse=True)
+
+
+def hide_from_cw(profile_id: str, video_id: str) -> bool:
+    """Hide a video from Continue Watching without deleting its progress."""
+    with _lock:
+        data    = _read()
+        profile = data.get("profiles", {}).get(profile_id)
+        if not profile:
+            return False
+        hidden = profile.setdefault("hidden_cw", [])
+        if video_id not in hidden:
+            hidden.append(video_id)
+            _write(data)
+        return True
+
+
+def delete_progress(profile_id: str, video_id: str) -> bool:
+    with _lock:
+        data = _read()
+        prog = data.get("profiles", {}).get(profile_id, {}).get("progress", {})
+        if video_id not in prog:
+            return False
+        del prog[video_id]
+        _write(data)
+        return True
+
+
+# ── watchlist ─────────────────────────────────────────────────────────────────
+
+def get_watchlist(profile_id: str) -> list[str]:
+    with _lock:
+        p = _read().get("profiles", {}).get(profile_id)
+        return list(p.get("watchlist", [])) if p else []
+
+
+def add_to_watchlist(profile_id: str, video_id: str) -> bool:
+    with _lock:
+        data = _read()
+        if profile_id not in data.get("profiles", {}):
+            return False
+        wl = data["profiles"][profile_id].setdefault("watchlist", [])
+        if video_id not in wl:
+            wl.append(video_id)
+            _write(data)
+        return True
+
+
+def remove_from_watchlist(profile_id: str, video_id: str) -> bool:
+    with _lock:
+        data = _read()
+        if profile_id not in data.get("profiles", {}):
+            return False
+        wl = data["profiles"][profile_id].get("watchlist", [])
+        if video_id not in wl:
+            return False
+        wl.remove(video_id)
+        data["profiles"][profile_id]["watchlist"] = wl
+        _write(data)
+        return True

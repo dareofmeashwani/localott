@@ -1,0 +1,50 @@
+.card {
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--bg2);
+}
+
+.thumb {
+  aspect-ratio: 16/9;
+  background: linear-gradient(90deg,
+    var(--bg3) 25%, rgba(255,255,255,0.06) 50%, var(--bg3) 75%);
+  background-size: 600px 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+.info { padding: 10px 12px 14px; }
+
+.line {
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(90deg,
+    var(--bg3) 25%, rgba(255,255,255,0.06) 50%, var(--bg3) 75%);
+  background-size: 600px 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+.row { margin-bottom: 2.5rem; }
+
+.rowTitle {
+  width: 180px;
+  height: 18px;
+  border-radius: 6px;
+  margin: 0 2rem 0.75rem;
+  background: linear-gradient(90deg,
+    var(--bg3) 25%, rgba(255,255,255,0.06) 50%, var(--bg3) 75%);
+  background-size: 600px 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+.rowItems {
+  display: flex;
+  gap: 12px;
+  padding: 4px 2rem;
+  overflow: hidden;
+}
+.rowItems .card { flex: 0 0 240px; }
+
+@keyframes shimmer {
+  0%   { background-position: -600px 0; }
+  100% { background-position:  600px 0; }
+}

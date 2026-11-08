@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 -c ' *)",
+      "Bash(xargs kill -9)",
+      "Bash(curl -s \"http://localhost:8000/api/browse?path=/Users/I349391/Desktop\")",
+      "mcp__claude-vscode__getDiagnostics",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('main.py'\\).read\\(\\)\\); print\\('OK'\\)\")",
+      "Bash(python -c ' *)",
+      "Bash(.venv/bin/python -c \"import main; print\\('imports OK'\\)\")",
+      "Bash(.venv/bin/python -c \"import yt_dlp; print\\('yt-dlp already installed:', yt_dlp.version.__version__\\)\")",
+      "Bash(.venv/bin/pip install *)",
+      "Bash(.venv/bin/yt-dlp --version)"
+    ]
+  }
+}
