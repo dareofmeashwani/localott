@@ -145,6 +145,13 @@
   border-color: var(--glass-border);
 }
 .folderRow:hover .rowName { color: #fff; }
+.folderRow:focus-visible {
+  outline: 2px solid rgba(139,92,246,0.5);
+  outline-offset: -2px;
+  background: var(--glass);
+}
+/* Save-all button is always visible on folder rows */
+.folderRow .wlRowBtn { opacity: 1; }
 
 .folderIcon { flex-shrink: 0; display: flex; align-items: center; }
 

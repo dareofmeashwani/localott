@@ -125,11 +125,19 @@ export default function Browse() {
           {folders.length > 0 && (
             <div className={styles.group}>
               {folders.map(f => (
-                <button key={f.path} className={styles.folderRow} onClick={() => goTo(f.path)}>
+                <div
+                  key={f.path}
+                  className={styles.folderRow}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => goTo(f.path)}
+                  onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && goTo(f.path)}
+                >
                   <FolderIcon name={f.name} />
                   <span className={styles.rowName}>{f.is_root ? f.path : f.name}</span>
+                  {profile && f.has_videos && <FolderWlBtn path={f.path} addAll={wlAddAll} />}
                   <ChevronIcon />
-                </button>
+                </div>
               ))}
             </div>
           )}
@@ -431,6 +439,42 @@ function BookmarkSvg({ filled }) {
       stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
       <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
     </svg>
+  )
+}
+
+function FolderWlBtn({ path, addAll }) {
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+
+  const handle = async (e) => {
+    e.stopPropagation()
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await api.browseLibrary(path)
+      const ids = []
+      for (const entry of res.entries || []) {
+        if (entry.type === 'video') ids.push(entry.id)
+        if (entry.type === 'playlist') (entry.videos || []).forEach(v => ids.push(v.id))
+      }
+      if (ids.length > 0) {
+        addAll(ids)
+        setSaved(true)
+        setTimeout(() => setSaved(false), 2500)
+      }
+    } catch {}
+    setBusy(false)
+  }
+
+  return (
+    <button
+      className={`${styles.wlRowBtn} ${saved ? styles.wlRowBtnActive : ''}`}
+      onClick={handle}
+      title="Add folder to Watchlist"
+    >
+      <BookmarkSvg filled={saved} />
+      <span>{busy ? '…' : saved ? 'Saved' : 'Save all'}</span>
+    </button>
   )
 }
 

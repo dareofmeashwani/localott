@@ -196,9 +196,19 @@ def browse_library(path: str = ""):
         prefix = str(folder) + os.sep
         return any(v["path"].startswith(prefix) for v in scanner.all_videos())
 
+    def _has_direct_videos(folder: Path) -> bool:
+        """True only when the folder itself (not a sub-folder) contains video files."""
+        prefix = str(folder) + os.sep
+        for v in scanner.all_videos():
+            rest = v["path"][len(prefix):]
+            if v["path"].startswith(prefix) and os.sep not in rest:
+                return True
+        return False
+
     if not path:
         entries = [
-            {"type": "folder", "name": Path(p).name or p, "path": p, "is_root": True}
+            {"type": "folder", "name": Path(p).name or p, "path": p, "is_root": True,
+             "has_videos": _has_direct_videos(Path(p))}
             for p in configured
             if Path(p).is_dir() and _has_videos(Path(p))
         ]
@@ -240,7 +250,8 @@ def browse_library(path: str = ""):
                     except OSError:
                         folder_mtime = 0
                     entries.append({"type": "folder", "name": item.name,
-                                    "path": str(item), "mtime": folder_mtime})
+                                    "path": str(item), "mtime": folder_mtime,
+                                    "has_videos": _has_direct_videos(item)})
             elif item.is_file() and item.suffix.lower() in scanner.VIDEO_EXTENSIONS:
                 vid_id = scanner.file_to_id(str(item))
                 video  = scanner.by_id(vid_id)
