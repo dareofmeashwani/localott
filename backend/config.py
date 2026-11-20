@@ -19,5 +19,5 @@ if not VIDEO_PATHS:
     ]
     VIDEO_PATHS = [str(p) for p in default_candidates if p.exists()]
 
-PORT = int(os.getenv("PORT", "8000"))
+PORT = int(os.getenv("PORT", "9001"))
 HOST = os.getenv("HOST", "0.0.0.0")

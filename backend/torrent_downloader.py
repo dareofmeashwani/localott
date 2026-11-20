@@ -11,7 +11,6 @@ Requires: aria2c — install with `brew install aria2` or `apt install aria2`.
 """
 import base64
 import json
-import shutil
 import threading
 import time
 import uuid
@@ -22,8 +21,10 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-_DOWNLOADS_DIR = Path(__file__).parent / "downloads" / "torrents"
-_STORE = Path(__file__).parent / "data" / "downloads_torrent.json"
+from paths import bundled_bin, data_root
+
+_DOWNLOADS_DIR = data_root() / "downloads" / "torrents"
+_STORE = data_root() / "data" / "downloads_torrent.json"
 
 _RPC_PORT = 6880
 _RPC_URL = f"http://127.0.0.1:{_RPC_PORT}/jsonrpc"
@@ -187,7 +188,7 @@ def _rpc(method: str, params: list | None = None):
 
 
 def _find_aria2c() -> str | None:
-    return shutil.which("aria2c")
+    return bundled_bin("aria2c")
 
 
 def _ensure_aria2c() -> bool:

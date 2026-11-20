@@ -8,9 +8,10 @@ import json
 import threading
 import uuid
 from datetime import datetime
-from pathlib import Path
 
-_FILE = Path(__file__).parent / "data" / "profiles.json"
+from paths import data_root
+
+_FILE = data_root() / "data" / "profiles.json"
 _lock = threading.Lock()
 
 

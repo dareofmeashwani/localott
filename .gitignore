@@ -42,6 +42,9 @@ backend/metadata.json
 backend/thumbnails/
 backend/profiles.json
 
+# ── Packaging ─────────────────────────────────────────────────────────────────
+backend/vendor/
+
 # ── OS / Editor ───────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db

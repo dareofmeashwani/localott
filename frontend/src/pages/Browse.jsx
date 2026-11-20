@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useProfile } from '../context/ProfileContext'
 import { useWatchlist } from '../context/WatchlistContext'
@@ -14,19 +14,16 @@ function fmtSize(mb) { return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${m
 
 export default function Browse() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const navigate = useNavigate()
   const path = searchParams.get('path') || ''
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [expanded, setExpanded] = useState(new Set())
   const { profile } = useProfile()
   const { ids: wlIds, toggle: wlToggle, addAll: wlAddAll } = useWatchlist()
 
   useEffect(() => {
     setLoading(true)
     setError(null)
-    setExpanded(new Set())
     api.browseLibrary(path)
       .then(res => { setData(res); setLoading(false) })
       .catch(e => { setError(e.message); setLoading(false) })
@@ -37,25 +34,12 @@ export default function Browse() {
     window.scrollTo(0, 0)
   }
 
-  const playPlaylist = (pl, index = 0) => {
-    navigate(`/watch/${pl.videos[index].id}`, {
-      state: { playlist: { id: pl.id, title: pl.title, videos: pl.videos, currentIndex: index } },
-    })
-  }
+  const isRoot  = !path
+  const folders = data?.entries.filter(e => e.type === 'folder') || []
+  const videos  = data?.entries.filter(e => e.type === 'video')  || []
+  const dirName = isRoot ? null : path.split('/').filter(Boolean).pop()
 
-  const toggleExpand = (id) => setExpanded(prev => {
-    const next = new Set(prev)
-    next.has(id) ? next.delete(id) : next.add(id)
-    return next
-  })
-
-  const isRoot    = !path
-  const folders   = data?.entries.filter(e => e.type === 'folder')   || []
-  const playlists = data?.entries.filter(e => e.type === 'playlist') || []
-  const videos    = data?.entries.filter(e => e.type === 'video')    || []
-  const dirName   = isRoot ? null : path.split('/').filter(Boolean).pop()
-
-  const hasContent = folders.length > 0 || playlists.length > 0 || videos.length > 0
+  const hasContent = folders.length > 0 || videos.length > 0
 
   return (
     <main className={`page ${styles.page}`}>
@@ -85,11 +69,6 @@ export default function Browse() {
             {folders.length > 0 && (
               <span className={styles.statBadge}>
                 <FolderCountIcon /> {folders.length} folder{folders.length !== 1 ? 's' : ''}
-              </span>
-            )}
-            {playlists.length > 0 && (
-              <span className={styles.statBadge}>
-                <PlaylistCountIcon /> {playlists.length} playlist{playlists.length !== 1 ? 's' : ''}
               </span>
             )}
             {videos.length > 0 && (
@@ -142,102 +121,7 @@ export default function Browse() {
             </div>
           )}
 
-          {/* ── Playlists ── */}
-          {playlists.length > 0 && (
-            <div className={styles.group}>
-              {playlists.map(pl => (
-                <div key={pl.id} className={styles.playlistGroup}>
-                  {/* Playlist header row */}
-                  <div className={styles.playlistRow}>
-                    <button
-                      className={styles.playlistExpand}
-                      onClick={() => toggleExpand(pl.id)}
-                      title={expanded.has(pl.id) ? 'Collapse' : 'Expand'}
-                    >
-                      <PlaylistIcon />
-                    </button>
-                    <VideoThumb video={pl.videos[0]} />
-                    <div className={styles.videoInfo}>
-                      <span className={styles.rowName}>{pl.title}</span>
-                      <span className={styles.playlistMeta}>
-                        <span className={styles.plBadge}>{pl.video_count} videos</span>
-                        {pl.videos[0]?.extension && (
-                          <span className={`${styles.badge} ${styles.extBadge}`}>
-                            {pl.videos[0].extension.toUpperCase()}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                    {profile && (
-                      <button
-                        className={`${styles.wlRowBtn} ${pl.videos.every(v => wlIds.has(v.id)) ? styles.wlRowBtnActive : ''}`}
-                        onClick={() => wlAddAll(pl.videos.map(v => v.id))}
-                        title="Save all to Watchlist"
-                      >
-                        <BookmarkSvg filled={pl.videos.every(v => wlIds.has(v.id))} />
-                        <span>{pl.videos.every(v => wlIds.has(v.id)) ? 'Saved' : 'Save all'}</span>
-                      </button>
-                    )}
-                    <button
-                      className={styles.playAllBtn}
-                      onClick={() => playPlaylist(pl)}
-                      title="Play all"
-                    >
-                      <PlayAllIcon /> Play All
-                    </button>
-                    <button
-                      className={`${styles.expandChevron} ${expanded.has(pl.id) ? styles.expandChevronOpen : ''}`}
-                      onClick={() => toggleExpand(pl.id)}
-                      title={expanded.has(pl.id) ? 'Collapse' : 'Expand'}
-                    >
-                      <ChevronIcon />
-                    </button>
-                  </div>
-
-                  {/* Expanded: individual video rows */}
-                  {expanded.has(pl.id) && (
-                    <div className={styles.playlistVideos}>
-                      {pl.videos.map((v, i) => (
-                        <div
-                          key={v.id}
-                          className={styles.plVideoRow}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => playPlaylist(pl, i)}
-                          onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && playPlaylist(pl, i)}
-                        >
-                          <span className={styles.plIndex}>{i + 1}</span>
-                          <VideoThumb video={v} />
-                          <div className={styles.videoInfo}>
-                            <span className={styles.rowName}>{v.title}</span>
-                            <span className={styles.videoFile}>{v.filename || v.name}</span>
-                          </div>
-                          <div className={styles.videoBadges}>
-                            {v.duration && <span className={styles.badge}>{fmtDur(v.duration)}</span>}
-                            {v.size_mb != null && (
-                              <span className={`${styles.badge} ${styles.sizeBadge}`}>{fmtSize(v.size_mb)}</span>
-                            )}
-                            {profile && (
-                              <button
-                                className={`${styles.wlRowBtn} ${wlIds.has(v.id) ? styles.wlRowBtnActive : ''}`}
-                                onClick={e => { e.stopPropagation(); wlToggle(v.id) }}
-                                title={wlIds.has(v.id) ? 'Remove from Watchlist' : 'Add to Watchlist'}
-                              >
-                                <BookmarkSvg filled={wlIds.has(v.id)} />
-                              </button>
-                            )}
-                          </div>
-                          <PlayArrow />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* ── Individual videos ── */}
+          {/* ── Videos ── */}
           {videos.length > 0 && (
             <div className={styles.group}>
               {videos.map(v => (
@@ -386,25 +270,6 @@ function PlayArrow() {
     </svg>
   )
 }
-function PlayAllIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-      <polygon points="5 3 19 12 5 21 5 3"/>
-    </svg>
-  )
-}
-function PlaylistIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-      <rect x="2" y="4" width="9" height="9" rx="1"/>
-      <rect x="2" y="15" width="9" height="5" rx="1" opacity="0.5"/>
-      <line x1="14" y1="6" x2="22" y2="6"/>
-      <line x1="14" y1="10" x2="22" y2="10"/>
-      <line x1="14" y1="16" x2="22" y2="16"/>
-      <line x1="14" y1="20" x2="22" y2="20"/>
-    </svg>
-  )
-}
 function FolderCountIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -417,18 +282,6 @@ function VideoCountIcon() {
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <polygon points="23 7 16 12 23 17 23 7"/>
       <rect x="1" y="5" width="15" height="14" rx="2"/>
-    </svg>
-  )
-}
-function PlaylistCountIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <line x1="8" y1="6" x2="21" y2="6"/>
-      <line x1="8" y1="12" x2="21" y2="12"/>
-      <line x1="8" y1="18" x2="21" y2="18"/>
-      <polyline points="3 6 4 7 6 5"/>
-      <polyline points="3 12 4 13 6 11"/>
-      <polyline points="3 18 4 19 6 17"/>
     </svg>
   )
 }
@@ -452,11 +305,9 @@ function FolderWlBtn({ path, addAll }) {
     setBusy(true)
     try {
       const res = await api.browseLibrary(path)
-      const ids = []
-      for (const entry of res.entries || []) {
-        if (entry.type === 'video') ids.push(entry.id)
-        if (entry.type === 'playlist') (entry.videos || []).forEach(v => ids.push(v.id))
-      }
+      const ids = (res.entries || [])
+        .filter(entry => entry.type === 'video')
+        .map(entry => entry.id)
       if (ids.length > 0) {
         addAll(ids)
         setSaved(true)
@@ -477,4 +328,3 @@ function FolderWlBtn({ path, addAll }) {
     </button>
   )
 }
-

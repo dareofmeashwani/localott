@@ -7,9 +7,10 @@ instantly without rescanning, and background updates are persisted.
 
 import json
 import threading
-from pathlib import Path
 
-_FILE = Path(__file__).parent / "data" / "metadata.json"
+from paths import data_root
+
+_FILE = data_root() / "data" / "metadata.json"
 _lock = threading.Lock()
 
 

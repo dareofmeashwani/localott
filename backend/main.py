@@ -6,11 +6,13 @@ from pathlib import Path
 from fastapi import Cookie, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import config
 import downloader
 import metadata
+import paths
 import playlist as playlist_mod
 import profiles as profile_store
 import scan_service
@@ -119,8 +121,15 @@ def _svg_placeholder(title: str, video_id: str) -> Response:
 
 # ── scan / settings ───────────────────────────────────────────────────────────
 
+FRONTEND_DIR = paths.resource_dir() / "frontend_dist"
+_INDEX_HTML  = FRONTEND_DIR / "index.html"
+_SERVE_SPA   = _INDEX_HTML.is_file()
+
+
 @app.get("/")
 def root():
+    if _SERVE_SPA:
+        return FileResponse(str(_INDEX_HTML))
     return {"message": "LocalOtt OTT API", "total_videos": len(scanner.all_videos())}
 
 
@@ -302,19 +311,12 @@ def browse_library(path: str = ""):
         [e for e in entries if e["type"] == "folder"],
         key=lambda e: e.get("mtime", 0), reverse=True,
     )
-    video_entries = [e for e in entries if e["type"] == "video"]
-    # Only use folder-name fallback for subdirectories, not root library paths
-    folder_name = None if str(root) in configured_set else root.name
-    grouped = playlist_mod.detect(video_entries, folder_name=folder_name)
-
-    def _entry_mtime(e):
-        if e["type"] == "playlist":
-            return max((v.get("mtime", 0) for v in e.get("videos", [])), default=0)
-        return e.get("mtime", 0)
-
-    grouped.sort(key=_entry_mtime, reverse=True)
+    video_entries = sorted(
+        [e for e in entries if e["type"] == "video"],
+        key=lambda e: e.get("mtime", 0), reverse=True,
+    )
     return {"path": str(root), "parent": parent, "library_root": library_root,
-            "entries": folder_entries + grouped}
+            "entries": folder_entries + video_entries}
 
 
 # ── videos ────────────────────────────────────────────────────────────────────
@@ -704,6 +706,43 @@ def retry_sub_download(item_id: str, sub_id: str):
     raise HTTPException(404, "Sub-item not found or not in error state")
 
 
+# ── static frontend (bundled SPA) ───────────────────────────────────────────────
+#
+# Mounted last so every /api route above is matched first. The catch-all returns
+# index.html for any non-API, non-asset path so React Router deep links resolve.
+
+if _SERVE_SPA:
+    _assets_dir = FRONTEND_DIR / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}")
+    def spa_fallback(full_path: str):
+        # Never let the SPA shadow the API surface.
+        if full_path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        # Serve a real bundled file if it exists (favicon, manifest, etc.).
+        candidate = FRONTEND_DIR / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(_INDEX_HTML))
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host=config.HOST, port=config.PORT, reload=True)
+
+    if paths.is_frozen():
+        # Frozen single-file build: no reload (needs an import string + source
+        # tree), bind to loopback, and pop the browser once the server is up.
+        import multiprocessing
+        import threading
+        import webbrowser
+
+        multiprocessing.freeze_support()
+
+        url = f"http://127.0.0.1:{config.PORT}"
+        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+        print(f"[localott] Serving at {url}  (data in {paths.data_root()})")
+        uvicorn.run(app, host="127.0.0.1", port=config.PORT)
+    else:
+        uvicorn.run("main:app", host=config.HOST, port=config.PORT, reload=True)

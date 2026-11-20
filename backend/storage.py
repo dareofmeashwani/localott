@@ -1,8 +1,9 @@
 import json
 import threading
-from pathlib import Path
 
-_FILE = Path(__file__).parent / "data" / "settings.json"
+from paths import data_root
+
+_FILE = data_root() / "data" / "settings.json"
 _lock = threading.Lock()
 
 

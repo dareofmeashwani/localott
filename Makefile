@@ -1,4 +1,4 @@
-.PHONY: setup setup-backend setup-frontend setup-aria2 start backend frontend install clean
+.PHONY: setup setup-backend setup-frontend setup-aria2 start backend frontend install clean binary
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
@@ -42,8 +42,8 @@ setup-aria2:
 # ── Run ───────────────────────────────────────────────────────────────────────
 
 start:
-	@echo "Starting backend on :8000 and frontend on :3000 ..."
-	@lsof -ti :8000 | xargs kill -9 2>/dev/null || true
+	@echo "Starting backend on :9001 and frontend on :3000 ..."
+	@lsof -ti :9001 | xargs kill -9 2>/dev/null || true
 	@cd backend && source .venv/bin/activate && python main.py &
 	@cd frontend && npm run dev
 
@@ -53,9 +53,27 @@ backend:
 frontend:
 	cd frontend && npm run dev
 
+# ── Package ─────────────────────────────────────────────────────────────────────
+
+PY := backend/.venv/bin/python
+
+# Build a single self-contained executable (frontend + backend + ffmpeg/aria2c)
+# for the host platform. Output: dist/localott
+binary:
+	@echo "== 1/4 building frontend =="
+	cd frontend && npm install && npm run build
+	@echo "== 2/4 installing python build deps =="
+	$(PY) -m pip install -q -r backend/requirements.txt
+	@echo "== 3/4 fetching native binaries (ffmpeg/ffprobe/aria2c) =="
+	$(PY) packaging/fetch_binaries.py
+	@echo "== 4/4 running PyInstaller =="
+	$(PY) -m PyInstaller --noconfirm --clean --distpath dist packaging/localott.spec
+	@echo "\nDone -> dist/localott"
+
 # ── Misc ──────────────────────────────────────────────────────────────────────
 
 install: setup
 
 clean:
-	rm -rf backend/.venv frontend/node_modules frontend/dist
+	rm -rf backend/.venv frontend/node_modules frontend/dist \
+	       backend/vendor build dist

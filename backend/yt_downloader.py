@@ -1,40 +1,41 @@
 """
-YouTube downloader using yt-dlp subprocess.
+YouTube downloader using yt-dlp Python API.
 
 Supports:
   • Single videos  — queued as one parent item with one sub-item
   • Playlists      — queued as one parent item with N sub-items downloaded
                      sequentially; each sub-item gets its own progress
 
-Progress is read from yt-dlp stdout in real time and stored on the item so
-the frontend poller picks it up immediately.
+Progress is received via yt-dlp progress hooks in real time.
 
 Cancellation:
-  remove(item_id) flags the item as cancelled AND kills any running subprocess
-  for that item.  Partial files on disk are NOT deleted.
+  remove(item_id) sets a cancel flag; the running download's progress hook
+  detects it and raises DownloadCancelled to abort cleanly.
 """
 
 import json
 import hashlib
 import re
 import scanner
-import subprocess
 import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
 
-_DOWNLOADS_DIR = Path(__file__).parent / "downloads"
-_STORE         = Path(__file__).parent / "data" / "downloads_yt.json"
+import yt_dlp
+import yt_dlp.utils
+
+from paths import bundled_bin, data_root
+
+_DOWNLOADS_DIR = data_root() / "downloads"
+_STORE         = data_root() / "data" / "downloads_yt.json"
 
 _queue: list[dict] = []
 _lock  = threading.Lock()
 _worker: threading.Thread | None = None
 
-# Track the subprocess that is currently running so we can kill it on cancel.
-_proc_lock   = threading.Lock()
-_active_proc: subprocess.Popen | None = None
-_active_id:   str | None = None          # parent item id
+_cancel_lock  = threading.Lock()
+_cancel_flags: dict[str, bool] = {}   # parent item_id -> True
 
 
 # ── persistence ───────────────────────────────────────────────────────────────
@@ -83,13 +84,13 @@ def add(url: str) -> dict:
         "id":           "yt_" + str(uuid.uuid4())[:8],
         "source":       "youtube",
         "url":          url,
-        "title":        url,            # resolved when download starts
-        "type":         "video",        # "video" | "playlist"
+        "title":        url,
+        "type":         "video",
         "status":       "queued",
         "progress":     0,
         "speed_bps":    0,
         "eta_seconds":  None,
-        "items":        [],             # sub-items (always at least one)
+        "items":        [],
         "total_count":  1,
         "done_count":   0,
         "failed_count": 0,
@@ -111,18 +112,13 @@ def get_all() -> list[dict]:
 
 
 def remove(item_id: str) -> bool:
-    global _active_proc, _active_id
+    with _cancel_lock:
+        _cancel_flags[item_id] = True
     with _lock:
         for i, item in enumerate(_queue):
             if item["id"] == item_id:
                 item["cancelled"] = True
                 _queue.pop(i)
-                with _proc_lock:
-                    if _active_id == item_id and _active_proc is not None:
-                        try:
-                            _active_proc.kill()
-                        except Exception:
-                            pass
                 break
         else:
             return False
@@ -131,7 +127,8 @@ def remove(item_id: str) -> bool:
 
 
 def retry(item_id: str) -> bool:
-    """Reset a failed/errored item (and its failed sub-items) back to queued and re-run."""
+    with _cancel_lock:
+        _cancel_flags.pop(item_id, None)
     with _lock:
         for item in _queue:
             if item["id"] == item_id and item.get("status") == "error":
@@ -164,7 +161,8 @@ def retry(item_id: str) -> bool:
 
 
 def retry_sub(item_id: str, sub_id: str) -> bool:
-    """Retry a single failed video within a playlist download."""
+    with _cancel_lock:
+        _cancel_flags.pop(item_id, None)
     with _lock:
         for item in _queue:
             if item["id"] != item_id:
@@ -229,18 +227,8 @@ def _download(item: dict):
     if item.get("cancelled"):
         return
 
-    ytdlp_bin = _find_ytdlp()
-    if ytdlp_bin is None:
-        item.update(
-            status="error",
-            error="yt-dlp not found. Run: pip install yt-dlp",
-        )
-        _save()
-        return
-
     _DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Retry path: type + items already known — skip expensive info fetch
     already_known = bool(item.get("type") and item.get("items"))
 
     try:
@@ -248,7 +236,7 @@ def _download(item: dict):
             info = None
         else:
             item["status"] = "fetching"
-            info = _fetch_info(ytdlp_bin, item["url"])
+            info = _fetch_info(item["url"])
             if item.get("cancelled"):
                 return
             if not info:
@@ -267,21 +255,18 @@ def _download(item: dict):
             if not item.get("items"):
                 entries = [e for e in (info.get("entries") or []) if e]
                 item["total_count"] = len(entries)
-                sub_items = [_make_sub(e) for e in entries]
-                item["items"] = sub_items
-            else:
-                sub_items = item["items"]
+                item["items"] = [_make_sub(e) for e in entries]
 
             item["status"] = "downloading"
 
-            for sub in sub_items:
+            for sub in item["items"]:
                 if item.get("cancelled"):
                     if sub["status"] == "queued":
                         sub["status"] = "cancelled"
                     continue
                 if sub["status"] == "done":
-                    continue  # skip already-completed videos (retry path)
-                _download_one(ytdlp_bin, item, sub, sub["url"], playlist_dir)
+                    continue
+                _download_one(item, sub, sub["url"], playlist_dir)
 
         else:
             if not already_known:
@@ -309,7 +294,7 @@ def _download(item: dict):
 
             sub = item["items"][0]
             if sub["status"] != "done":
-                _download_one(ytdlp_bin, item, sub, item["url"], _DOWNLOADS_DIR)
+                _download_one(item, sub, item["url"], _DOWNLOADS_DIR)
 
         if item.get("cancelled"):
             return
@@ -363,40 +348,40 @@ def _make_sub(entry: dict) -> dict:
 
 # ── info fetch ────────────────────────────────────────────────────────────────
 
-def _cookie_args() -> list[str]:
-    """Return yt-dlp cookie flags based on saved settings, or empty list."""
+def _cookie_opts() -> dict:
+    """Return yt-dlp option dict for cookies, or empty dict."""
     try:
         import storage as _storage
         ck = _storage.get_yt_cookies()
         if ck.get("file"):
-            return ["--cookies", ck["file"]]
+            return {"cookiefile": ck["file"]}
         if ck.get("browser"):
-            return ["--cookies-from-browser", ck["browser"]]
+            return {"cookiesfrombrowser": (ck["browser"],)}
     except Exception:
         pass
-    return []
+    return {}
 
 
-def _fetch_info(ytdlp: str, url: str) -> dict | None:
-    """Return video/playlist metadata dict.  Never downloads anything."""
+def _fetch_info(url: str) -> dict | None:
+    """Return video/playlist metadata without downloading anything."""
+    ydl_opts = {
+        "flat_playlist":      True,
+        "quiet":              True,
+        "no_warnings":        True,
+        "nocheckcertificate": True,
+        **_cookie_opts(),
+    }
     try:
-        r = subprocess.run(
-            [ytdlp, "--flat-playlist", "--dump-single-json", "--no-warnings",
-             "--no-check-certificate"] + _cookie_args() + [url],
-            capture_output=True, text=True, timeout=45,
-        )
-        if r.returncode != 0 or not r.stdout.strip():
-            return None
-        return json.loads(r.stdout)
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            return ydl.extract_info(url, download=False)
     except Exception:
         return None
 
 
 # ── single-video download ─────────────────────────────────────────────────────
 
-def _download_one(ytdlp: str, parent: dict, sub: dict, url: str,
-                  dest_dir: Path = _DOWNLOADS_DIR):
-    global _active_proc, _active_id
+def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path = _DOWNLOADS_DIR):
+    parent_id = parent["id"]
 
     if parent.get("cancelled"):
         sub["status"] = "cancelled"
@@ -404,145 +389,94 @@ def _download_one(ytdlp: str, parent: dict, sub: dict, url: str,
 
     sub["status"] = "downloading"
 
-    cmd = [
-        ytdlp,
-        "--no-playlist",
-        "--no-check-certificate",
-        # Broader format chain: mp4+m4a preferred, any merge accepted, plain best fallback
-        "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
-        "--merge-output-format", "mp4",
-        "-o", str(dest_dir / "%(title)s.%(ext)s"),
-        "--newline",
-        # NOTE: --no-warnings removed so ERROR lines reach us for diagnostics
-        "--no-color",
-        "--retries", "3",
-        "--fragment-retries", "3",
-        "--extractor-retries", "3",
-    ] + _cookie_args() + [url]
+    def progress_hook(d: dict):
+        if _cancel_flags.get(parent_id):
+            raise yt_dlp.utils.DownloadCancelled("cancelled by user")
+
+        status = d.get("status")
+        if status == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            done  = d.get("downloaded_bytes") or 0
+            speed = d.get("speed") or 0
+            eta   = d.get("eta")
+            pct   = (done / total * 100) if total else 0
+
+            sub["size_total"]  = int(total)
+            sub["size_done"]   = int(done)
+            sub["speed_bps"]   = int(speed)
+            sub["eta_seconds"] = int(eta) if eta is not None else None
+            sub["progress"]    = min(99, round(pct))
+            _sync_parent(parent)
+
+        elif status == "finished":
+            fname = d.get("filename") or d.get("info_dict", {}).get("filepath")
+            if fname:
+                sub["filename"] = Path(fname).name
+
+    ydl_opts: dict = {
+        "format":              "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
+        "merge_output_format": "mp4",
+        "outtmpl":             str(dest_dir / "%(title)s.%(ext)s"),
+        "noplaylist":          True,
+        "nocheckcertificate":  True,
+        "retries":             3,
+        "fragment_retries":    3,
+        "extractor_retries":   3,
+        "quiet":               True,
+        "no_warnings":         False,
+        "progress_hooks":      [progress_hook],
+        **_cookie_opts(),
+    }
+
+    _ffmpeg = bundled_bin("ffmpeg")
+    if _ffmpeg:
+        # Needed for merge_output_format (muxing video+audio) in a frozen build
+        # where ffmpeg is bundled rather than on PATH.
+        ydl_opts["ffmpeg_location"] = _ffmpeg
 
     try:
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, bufsize=1,
-        )
-        with _proc_lock:
-            _active_proc = proc
-            _active_id   = parent["id"]
-
-        error_lines: list[str] = []
-
-        for line in proc.stdout:
-            if parent.get("cancelled"):
-                proc.kill()
-                sub["status"] = "cancelled"
-                _clear_active()
-                return
-            stripped = line.strip()
-            _parse_line(stripped, sub)
-            _sync_parent(parent)
-            if stripped.startswith("ERROR:"):
-                error_lines.append(stripped)
-                print(f"[yt-dlp] {stripped}", flush=True)
-
-        proc.wait()
-        _clear_active()
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
 
         if parent.get("cancelled"):
             sub["status"] = "cancelled"
             return
 
-        if proc.returncode == 0:
-            vid_id = None
-            if sub.get("filename"):
-                full = str(dest_dir / sub["filename"])
-                vid_id = hashlib.md5(full.encode()).hexdigest()
-                scanner.add_video_file(full, str(dest_dir))
-            sub.update(status="done", progress=100, speed_bps=0, eta_seconds=None,
-                       video_id=vid_id)
-            parent["done_count"] = parent.get("done_count", 0) + 1
-        else:
-            err_msg = f"yt-dlp exited with code {proc.returncode}"
-            if error_lines:
-                # Use the first ERROR: line; strip verbose "[extractor] id: " prefix
-                raw = error_lines[0]
-                clean = re.sub(r'^ERROR:\s*(\[[\w:]+\]\s*)?([\w_\-]{4,30}:\s*)?', '', raw).strip()
-                err_msg = clean or raw
-            print(f"[yt-dlp] FAILED {url!r}: {err_msg}", flush=True)
-            sub.update(status="error", error=err_msg)
-            parent["failed_count"] = parent.get("failed_count", 0) + 1
+        # Resolve the final filename from the info dict (most reliable after merge)
+        if info:
+            reqs = info.get("requested_downloads") or []
+            if reqs:
+                final = reqs[0].get("filepath") or reqs[0].get("filename")
+                if final:
+                    sub["filename"] = Path(final).name
 
-        _sync_parent(parent)
-        _save()
+        full   = str(dest_dir / sub["filename"]) if sub.get("filename") else None
+        vid_id = None
+        if full:
+            vid_id = hashlib.md5(full.encode()).hexdigest()
+            scanner.add_video_file(full, str(dest_dir))
+
+        sub.update(status="done", progress=100, speed_bps=0, eta_seconds=None, video_id=vid_id)
+        parent["done_count"] = parent.get("done_count", 0) + 1
+
+    except yt_dlp.utils.DownloadCancelled:
+        sub["status"] = "cancelled"
+        return
+
+    except yt_dlp.utils.DownloadError as e:
+        err_msg = re.sub(r'^ERROR:\s*(\[[\w:]+\]\s*)?([\w_\-]{4,30}:\s*)?', '', str(e)).strip()
+        sub.update(status="error", error=err_msg or str(e))
+        parent["failed_count"] = parent.get("failed_count", 0) + 1
 
     except Exception as e:
-        _clear_active()
         sub.update(status="error", error=str(e))
         parent["failed_count"] = parent.get("failed_count", 0) + 1
-        _sync_parent(parent)
-        _save()
+
+    _sync_parent(parent)
+    _save()
 
 
-def _clear_active():
-    global _active_proc, _active_id
-    with _proc_lock:
-        _active_proc = None
-        _active_id   = None
-
-
-# ── progress line parsing ─────────────────────────────────────────────────────
-
-# [download]  45.2% of   1.23GiB at   5.50MiB/s ETA 02:15
-_RE_PROGRESS = re.compile(
-    r'\[download\]\s+([\d.]+)%\s+of\s+~?\s*([\d.]+)\s*(\w+)\s+at\s+([\d.]+)\s*([\w/]+)\s+ETA\s+(\d+):(\d+)',
-    re.IGNORECASE,
-)
-# [download] Destination: /path/to/file.mp4
-_RE_DEST  = re.compile(r'\[download\] Destination:\s+(.+)', re.IGNORECASE)
-# [Merger] Merging formats into "file.mp4"
-_RE_MERGE = re.compile(
-    r'\[(?:Merger|ffmpeg)\] (?:Merging formats into|Destination:)\s+"?(.+?)"?\s*$',
-    re.IGNORECASE,
-)
-
-
-def _parse_line(line: str, sub: dict):
-    if not line:
-        return
-
-    m = _RE_PROGRESS.match(line)
-    if m:
-        pct   = float(m.group(1))
-        total = _to_bytes(float(m.group(2)), m.group(3))
-        speed = _to_bytes(float(m.group(4)), m.group(5))
-        eta   = int(m.group(6)) * 60 + int(m.group(7))
-
-        sub["size_total"]  = total
-        sub["size_done"]   = round(total * pct / 100) if total else 0
-        sub["speed_bps"]   = speed
-        sub["eta_seconds"] = eta
-        sub["progress"]    = min(99, round(pct))
-        return
-
-    m2 = _RE_DEST.match(line)
-    if m2:
-        sub["filename"] = Path(m2.group(1).strip()).name
-        return
-
-    m3 = _RE_MERGE.match(line)
-    if m3:
-        sub["filename"] = Path(m3.group(1).strip()).name
-
-
-def _to_bytes(val: float, unit: str) -> int:
-    u = unit.upper()
-    if "GIB" in u or "GB" in u:
-        return int(val * 1024 ** 3)
-    if "MIB" in u or "MB" in u:
-        return int(val * 1024 ** 2)
-    if "KIB" in u or "KB" in u:
-        return int(val * 1024)
-    return int(val)
-
+# ── helpers ───────────────────────────────────────────────────────────────────
 
 def _sync_parent(parent: dict):
     items = parent.get("items") or []
@@ -568,36 +502,7 @@ def _sync_parent(parent: dict):
         parent["progress"]    = round(done / total * 100)
 
 
-# ── yt-dlp binary discovery ───────────────────────────────────────────────────
-
 def _safe_name(title: str) -> str:
-    """Return a filesystem-safe directory name derived from a playlist title."""
-    import re as _re
-    safe = _re.sub(r'[^\w\s\-]', '', title, flags=_re.UNICODE)
-    safe = _re.sub(r'\s+', ' ', safe).strip()
-    safe = safe.replace(' ', '_')
+    safe = re.sub(r'[^\w\s\-]', '', title, flags=re.UNICODE)
+    safe = re.sub(r'\s+', ' ', safe).strip().replace(' ', '_')
     return safe[:80] or "playlist"
-
-
-def _find_ytdlp() -> str | None:
-    """Return path to yt-dlp binary, preferring the venv's copy."""
-    import shutil
-    from pathlib import Path as _P
-
-    # 1. Venv-local binary (most reliable)
-    venv_bin = _P(__file__).parent / ".venv" / "bin" / "yt-dlp"
-    if venv_bin.exists():
-        return str(venv_bin)
-
-    # 2. Anywhere on PATH
-    found = shutil.which("yt-dlp")
-    if found:
-        return found
-
-    # 3. Same Python as the server
-    import sys
-    sitebin = _P(sys.executable).parent / "yt-dlp"
-    if sitebin.exists():
-        return str(sitebin)
-
-    return None

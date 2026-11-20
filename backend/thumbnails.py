@@ -8,7 +8,9 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-THUMB_DIR = Path(__file__).parent / "data" / "thumbnails"
+from paths import bundled_bin, data_root
+
+THUMB_DIR = data_root() / "data" / "thumbnails"
 THUMB_DIR.mkdir(parents=True, exist_ok=True)
 
 _gen_lock = threading.Lock()
@@ -35,10 +37,13 @@ def extract_bg(video_id: str, video_path: str, out: Path) -> None:
 
 
 def _video_duration(path: str) -> float | None:
+    ffprobe = bundled_bin("ffprobe")
+    if not ffprobe:
+        return None
     try:
         r = subprocess.run(
             [
-                "ffprobe", "-v", "quiet",
+                ffprobe, "-v", "quiet",
                 "-print_format", "json",
                 "-show_streams", "-select_streams", "v:0",
                 path,
@@ -72,6 +77,10 @@ def extract(video_path: str, out: Path) -> bool:
         candidates.append(max(5.0, min(duration * 0.35, 180.0)))
     candidates += [5.0, 0.0]
 
+    ffmpeg = bundled_bin("ffmpeg")
+    if not ffmpeg:
+        return False
+
     vf = (
         "thumbnail=300,"
         "scale=640:360:force_original_aspect_ratio=decrease:flags=lanczos,"
@@ -84,7 +93,7 @@ def extract(video_path: str, out: Path) -> bool:
         try:
             subprocess.run(
                 [
-                    "ffmpeg", "-y",
+                    ffmpeg, "-y",
                     "-ss", f"{seek:.2f}",
                     "-i", video_path,
                     "-vf", vf,

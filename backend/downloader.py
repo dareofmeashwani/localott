@@ -28,8 +28,10 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-_DOWNLOADS_DIR = Path(__file__).parent / "downloads"
-_STORE         = Path(__file__).parent / "data" / "downloads_direct.json"
+from paths import data_root
+
+_DOWNLOADS_DIR = data_root() / "downloads"
+_STORE         = data_root() / "data" / "downloads_direct.json"
 
 _queue: list[dict] = []
 _lock  = threading.Lock()

@@ -29,8 +29,9 @@
 
 .player {
   width: 100%;
-  max-height: 72vh;
+  max-height: min(90vh, calc(100vw * 0.5625));
   display: block;
+  object-fit: contain;
   outline: none;
 }
 
