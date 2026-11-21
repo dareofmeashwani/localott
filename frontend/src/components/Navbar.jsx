@@ -266,18 +266,21 @@ export default function Navbar({ onSettings, onProfiles }) {
               <button className={styles.dlPanelClose} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtError('') }}><CloseIcon /></button>
             </div>
             <div className={styles.dlDialogBody}>
-              <label className={styles.dlLabel}>YouTube URL</label>
-              <input
-                className={styles.dlInput}
+              <label className={styles.dlLabel}>YouTube URL(s)</label>
+              <textarea
+                className={`${styles.dlInput} ${styles.dlTextarea}`}
                 value={ytUrl}
                 onChange={e => { setYtUrl(e.target.value); setYtError('') }}
-                placeholder="https://youtube.com/watch?v=... or playlist"
+                placeholder={"https://youtube.com/watch?v=...\nhttps://youtube.com/playlist?list=...\nPaste several, separated by new lines, commas, or ;"}
                 autoFocus
-                onKeyDown={e => e.key === 'Enter' && handleYouTubeDownload()}
+                rows={4}
+                onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleYouTubeDownload() }}
               />
               {ytError && <p className={styles.dlErrMsg}>{ytError}</p>}
               <p className={styles.dlHint}>
-                Paste a video or playlist URL. Videos are saved to <code>backend/downloads/</code> and added to your library automatically. Playlists download one video at a time.
+                Paste one or more video or playlist URLs — separate them with new lines, commas, or semicolons.
+                Videos are saved to <code>backend/downloads/</code> and added to your library automatically.
+                Playlists download one video at a time.
               </p>
             </div>
             <div className={styles.dlDialogFoot}>
@@ -335,18 +338,20 @@ export default function Navbar({ onSettings, onProfiles }) {
               <button className={styles.dlPanelClose} onClick={() => setDlDialogOpen(false)}><CloseIcon /></button>
             </div>
             <div className={styles.dlDialogBody}>
-              <label className={styles.dlLabel}>Video URL</label>
-              <input
-                className={styles.dlInput}
+              <label className={styles.dlLabel}>Video URL(s)</label>
+              <textarea
+                className={`${styles.dlInput} ${styles.dlTextarea}`}
                 value={dlUrl}
                 onChange={e => { setDlUrl(e.target.value); setDlError('') }}
-                placeholder="https://example.com/video.mp4"
+                placeholder={"https://example.com/video.mp4\nhttps://example.com/another.mkv\nPaste several, separated by new lines, commas, or ;"}
                 autoFocus
-                onKeyDown={e => e.key === 'Enter' && handleDownload()}
+                rows={4}
+                onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleDownload() }}
               />
               {dlError && <p className={styles.dlErrMsg}>{dlError}</p>}
               <p className={styles.dlHint}>
-                File will be saved to <code>backend/downloads/</code> and automatically added to your library.
+                Paste one or more video URLs — separate them with new lines, commas, or semicolons.
+                Files are saved to <code>backend/downloads/</code> and automatically added to your library.
               </p>
             </div>
             <div className={styles.dlDialogFoot}>

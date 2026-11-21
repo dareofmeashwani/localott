@@ -1,4 +1,5 @@
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 import config
 import downloader
@@ -19,6 +21,7 @@ import scan_service
 import scanner
 import storage
 import thumbnails
+import transcode
 import watcher
 import yt_downloader
 import torrent_downloader
@@ -466,6 +469,61 @@ async def stream_video(video_id: str, request: Request):
     )
 
 
+# ── universal playback: probe + on-demand HLS transcode ─────────────────────────
+
+@app.get("/api/stream/{video_id}/info")
+async def stream_info(video_id: str):
+    """Probe the file and decide direct-play vs HLS transcode (+track/sub lists)."""
+    try:
+        return await run_in_threadpool(transcode.probe, video_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Video not found")
+
+
+@app.get("/api/stream/{video_id}/hls/{variant}/index.m3u8")
+def hls_playlist(video_id: str, variant: str):
+    if not scanner.by_id(video_id):
+        raise HTTPException(404, "Video not found")
+    try:
+        transcode.parse_variant(variant)
+    except ValueError:
+        raise HTTPException(400, "Bad variant")
+    body = transcode.playlist(video_id, variant)
+    return Response(
+        body,
+        media_type="application/vnd.apple.mpegurl",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/stream/{video_id}/hls/{variant}/seg{n}.ts")
+async def hls_segment(video_id: str, variant: str, n: int):
+    try:
+        path = await run_in_threadpool(transcode.ensure_segment, video_id, variant, n)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(404, "Not found")
+    except Exception as exc:
+        raise HTTPException(500, f"transcode failed: {exc}")
+    return FileResponse(str(path), media_type="video/mp2t")
+
+
+@app.get("/api/stream/{video_id}/subs/{sub_idx}.vtt")
+async def hls_subtitle(video_id: str, sub_idx: int):
+    try:
+        path = await run_in_threadpool(transcode.webvtt, video_id, sub_idx)
+    except FileNotFoundError:
+        raise HTTPException(404, "Not found")
+    except Exception as exc:
+        raise HTTPException(500, f"subtitle failed: {exc}")
+    return FileResponse(str(path), media_type="text/vtt")
+
+
+@app.delete("/api/transcode-cache")
+def clear_transcode_cache():
+    """Delete all cached transcode segments/sidecars so they regenerate."""
+    return {"deleted": transcode.clear_all()}
+
+
 # ── profiles ──────────────────────────────────────────────────────────────────
 
 _PROFILE_COOKIE = "vk_profile"
@@ -617,12 +675,24 @@ class DownloadBody(BaseModel):
     url: str
 
 
+def _split_links(raw: str) -> list[str]:
+    """Split a blob of links on newline / comma / semicolon, trimmed & de-duped."""
+    out, seen = [], set()
+    for part in re.split(r"[\n,;]+", raw or ""):
+        u = part.strip()
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
 @app.post("/api/downloads")
 def add_download(body: DownloadBody):
-    if not body.url.strip():
+    links = _split_links(body.url)
+    if not links:
         raise HTTPException(400, "URL is required")
 
-    item = downloader.add(body.url.strip())
+    items = [downloader.add(u) for u in links]
 
     dl_dir = str(downloader.downloads_dir())
     current_paths = storage.get_paths() or config.VIDEO_PATHS
@@ -631,20 +701,28 @@ def add_download(body: DownloadBody):
         storage.set_paths(new_paths)
         scan_service.run_add_one(new_paths, [dl_dir])
 
-    return item
+    return {"items": items, "added": len(items)}
 
 
 @app.post("/api/downloads/youtube")
 def add_youtube_download(body: DownloadBody):
-    url = body.url.strip()
-    if not url:
+    links = _split_links(body.url)
+    if not links:
         raise HTTPException(400, "URL is required")
-    if "youtube.com" not in url and "youtu.be" not in url:
-        raise HTTPException(400, "URL must be a YouTube link")
 
-    item = yt_downloader.add(url)
+    valid, invalid = [], []
+    for u in links:
+        if "youtube.com" in u or "youtu.be" in u:
+            valid.append(u)
+        else:
+            invalid.append(u)
+    if not valid:
+        raise HTTPException(400, "No valid YouTube links found")
 
-    # Ensure downloads folder is in library paths
+    # Each link may be a single video or a playlist — the worker auto-detects.
+    items = [yt_downloader.add(u) for u in valid]
+
+    # Ensure downloads folder is in library paths (once)
     dl_dir = str(downloader.downloads_dir())
     current_paths = storage.get_paths() or config.VIDEO_PATHS
     if dl_dir not in current_paths:
@@ -652,7 +730,7 @@ def add_youtube_download(body: DownloadBody):
         storage.set_paths(new_paths)
         scan_service.run_add_one(new_paths, [dl_dir])
 
-    return item
+    return {"items": items, "added": len(items), "skipped": invalid}
 
 
 class TorrentBody(BaseModel):

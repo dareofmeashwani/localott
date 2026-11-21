@@ -16,22 +16,13 @@
   position: relative;
   background: #000;
   width: 100%;
-  line-height: 0;
-}
-.playerWrap::after {
-  content: '';
-  position: absolute;
-  bottom: 0; left: 0; right: 0;
-  height: 80px;
-  background: linear-gradient(to top, var(--bg), transparent);
-  pointer-events: none;
 }
 
 .player {
   width: 100%;
   max-height: min(90vh, calc(100vw * 0.5625));
   display: block;
-  object-fit: contain;
+  line-height: normal;
   outline: none;
 }
 
@@ -173,6 +164,18 @@ kbd {
   align-items: center;
   justify-content: center;
   z-index: 10;
+  backdrop-filter: blur(6px);
+}
+
+/* "Are you still watching?" overlay — same look, above the player controls */
+.swOverlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0,0,0,0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 30;
   backdrop-filter: blur(6px);
 }
 .resumeBox {
@@ -439,4 +442,77 @@ kbd {
   padding: 2px 9px;
   border-radius: 20px;
   white-space: nowrap;
+}
+
+/* ── Player loading placeholder (while probing format) ───────────────── */
+.playerLoading {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: min(90vh, calc(100vw * 0.5625));
+  background: #000;
+}
+
+/* ── Audio / subtitle track menu (transcoded files) ──────────────────── */
+.trackMenu {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 15;
+}
+.trackBtn {
+  background: rgba(0,0,0,0.6);
+  color: #fff;
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.2s, background 0.2s;
+}
+.playerWrap:hover .trackBtn,
+.trackBtn:focus-visible { opacity: 1; }
+.trackBtn:hover { background: rgba(0,0,0,0.8); }
+.trackPanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 200px;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: rgba(16,16,22,0.96);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 10px;
+  padding: 6px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 28px rgba(0,0,0,0.5);
+}
+.trackGroup {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text2);
+  padding: 8px 10px 4px;
+}
+.trackItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 0.82rem;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.trackItem:hover { background: rgba(255,255,255,0.08); }
+.trackActive {
+  color: var(--accent2);
+  background: rgba(139,92,246,0.14);
+  font-weight: 600;
 }

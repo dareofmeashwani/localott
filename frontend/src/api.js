@@ -69,4 +69,7 @@ export const api = {
   // URLs
   thumbnailUrl: (id) => `${BASE}/api/thumbnail/${id}`,
   streamUrl:    (id) => `${BASE}/api/stream/${id}`,
+  getStreamInfo: (id) => get(`/api/stream/${id}/info`),
+  hlsUrl:       (id, variant) => `${BASE}/api/stream/${id}/hls/${variant}/index.m3u8`,
+  subUrl:       (id, subIdx) => `${BASE}/api/stream/${id}/subs/${subIdx}.vtt`,
 }

@@ -1,0 +1,465 @@
+"""
+On-demand transcoding for universal video playback (Jellyfin-lite).
+
+Two playback tiers, decided per file by probing codecs/container:
+
+  * **direct**   – the browser can decode it as-is; the raw byte-range endpoint
+                   in ``main.py`` serves the file untouched (zero CPU).
+  * **hls**      – anything the browser can't decode (HEVC, VC-1, MPEG-2,
+                   10-bit H.264, AC-3/E-AC-3/DTS audio, MKV/AVI/WMV/FLV/TS…).
+                   A VOD HLS playlist is generated up front from the known
+                   duration on a fixed grid, and each segment is transcoded to
+                   H.264/AAC only when first requested, so startup and seeking
+                   each transcode just the one segment they touch.
+
+Audio-track and subtitle selection are encoded in the HLS *variant* (part of
+the URL path, because relative segment URIs drop query strings):
+
+  ``a{audio_idx}-snone``       default / selected audio track, no burned subs
+  ``a{audio_idx}-sburn{idx}``  same audio, image subtitle ``idx`` burned in
+
+Text subtitles are served as WebVTT sidecars instead (toggle, no reload).
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import paths
+import scanner
+
+TRANSCODE_DIR = paths.data_root() / "data" / "transcode"
+TRANSCODE_DIR.mkdir(parents=True, exist_ok=True)
+
+SEG_SECONDS = 6
+_CACHE_CAP_BYTES = 10 * 1024**3  # ~10 GB soft cap, oldest segments evicted first
+_FF_TIMEOUT = 180               # per-segment ffmpeg wall-clock guard (s)
+
+# Direct-play gates. Container is keyed off the real file extension because
+# ffprobe reports both .mkv and .webm as "matroska,webm" and can't tell them
+# apart — only the extension distinguishes a browser-safe WebM from an MKV.
+_DIRECT_EXTS     = {"mp4", "m4v", "mov", "webm"}
+_DIRECT_VCODECS  = {"h264", "vp8", "vp9", "av1"}
+_DIRECT_8BIT_PIX = {"yuv420p", "yuvj420p"}
+_DIRECT_ACODECS  = {"aac", "mp3", "opus", "vorbis"}
+
+_IMAGE_SUBS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvdsub", "pgssub",
+               "xsub", "dvb_subtitle", "dvbsub"}
+
+_probe_cache: dict[str, dict] = {}
+_probe_lock = threading.Lock()
+
+_seg_locks: dict[str, threading.Lock] = {}
+_seg_locks_guard = threading.Lock()
+_ff_semaphore = threading.Semaphore(3)   # cap simultaneous ffmpeg processes
+
+_VARIANT_RE = re.compile(r"^a(\d+)-s(none|burn\d+)$")
+
+
+# ── hardware acceleration selection (once at import, cross-platform) ─────────────
+def _select_encoder() -> tuple[str, bool]:
+    """
+    Pick the best available H.264 encoder for this OS.
+
+    Returns ``(encoder_name, use_videotoolbox_decode)``. We only enable
+    ``-hwaccel`` for VideoToolbox (reliable with ``-ss`` seeking); other HW
+    encoders (NVENC/QSV/AMF) decode in software and encode in hardware, which
+    is robust on every driver. ``libx264`` is the universal software fallback.
+    """
+    ff = paths.bundled_bin("ffmpeg")
+    if not ff:
+        return ("libx264", False)
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-encoders"],
+                           capture_output=True, text=True, timeout=10)
+        enc = r.stdout
+    except Exception:
+        return ("libx264", False)
+
+    if sys.platform == "darwin" and "h264_videotoolbox" in enc:
+        return ("h264_videotoolbox", True)
+    for cand in ("h264_nvenc", "h264_qsv", "h264_amf"):   # NVIDIA / Intel / AMD
+        if cand in enc:
+            return (cand, False)
+    return ("libx264", False)
+
+
+_VENC, _VT_DECODE = _select_encoder()
+
+
+# ── probing & direct/hls decision ───────────────────────────────────────────────
+def _ffprobe_json(path: str) -> dict | None:
+    ff = paths.bundled_bin("ffprobe")
+    if not ff:
+        return None
+    try:
+        r = subprocess.run(
+            [ff, "-v", "quiet", "-print_format", "json",
+             "-show_format", "-show_streams", path],
+            capture_output=True, text=True, timeout=30,
+        )
+        if r.returncode == 0:
+            return json.loads(r.stdout)
+    except Exception:
+        pass
+    return None
+
+
+def _classify_sub(codec: str) -> str:
+    return "image" if codec in _IMAGE_SUBS else "text"
+
+
+def _build_info(video_id: str, path: str, ext: str) -> dict:
+    raw = _ffprobe_json(path) or {}
+    fmt = raw.get("format", {})
+    container = fmt.get("format_name", "")
+    try:
+        duration = float(fmt.get("duration"))
+    except (TypeError, ValueError):
+        duration = None
+
+    video = None
+    audio: list[dict] = []
+    subtitles: list[dict] = []
+    a_idx = s_idx = 0
+
+    for st in raw.get("streams", []):
+        ctype = st.get("codec_type")
+        tags = st.get("tags", {}) or {}
+        disp = st.get("disposition", {}) or {}
+
+        if ctype == "video":
+            if disp.get("attached_pic"):       # cover art, not a real track
+                continue
+            if video is None:
+                video = {
+                    "codec":   st.get("codec_name"),
+                    "pix_fmt": st.get("pix_fmt"),
+                    "width":   st.get("width"),
+                    "height":  st.get("height"),
+                }
+        elif ctype == "audio":
+            audio.append({
+                "index":    a_idx,
+                "codec":    st.get("codec_name"),
+                "language": tags.get("language"),
+                "title":    tags.get("title"),
+                "channels": st.get("channels"),
+                "default":  bool(disp.get("default")),
+            })
+            a_idx += 1
+        elif ctype == "subtitle":
+            codec = st.get("codec_name", "")
+            stype = _classify_sub(codec)
+            sub = {
+                "index":    s_idx,
+                "codec":    codec,
+                "type":     stype,
+                "language": tags.get("language"),
+                "title":    tags.get("title"),
+            }
+            if stype == "text":
+                sub["vtt_url"] = f"/api/stream/{video_id}/subs/{s_idx}.vtt"
+            else:
+                sub["burn_only"] = True
+                sub["burn_variant_tag"] = f"sburn{s_idx}"
+            subtitles.append(sub)
+            s_idx += 1
+
+    ext = (ext or "").lower().lstrip(".")
+    info = {
+        "duration":   duration,
+        "container":  container,
+        "ext":        ext,
+        "video":      video,
+        "audio":      audio,
+        "subtitles":  subtitles,
+    }
+    mode, reason = _decide(info)
+    info["mode"] = mode
+    info["reason"] = reason
+    if mode == "hls":
+        default_a = next((a["index"] for a in audio if a.get("default")),
+                         audio[0]["index"] if audio else 0)
+        info["default_variant"] = f"a{default_a}-snone"
+    return info
+
+
+def _decide(info: dict) -> tuple[str, str]:
+    ext = info.get("ext", "")
+    if ext not in _DIRECT_EXTS:
+        return "hls", f".{ext} container not browser-safe"
+    v = info.get("video") or {}
+    if not v:
+        return "hls", "no decodable video stream"
+    vcodec = v.get("codec")
+    pix = v.get("pix_fmt")
+    if vcodec not in _DIRECT_VCODECS:
+        return "hls", f"{vcodec} video not browser-decodable"
+    if vcodec == "h264" and pix and pix not in _DIRECT_8BIT_PIX:
+        return "hls", f"h264 {pix} (not 8-bit) not browser-decodable"
+    aud = info.get("audio") or []
+    default_a = next((a for a in aud if a.get("default")), aud[0] if aud else None)
+    if default_a and default_a.get("codec") not in _DIRECT_ACODECS:
+        return "hls", f"{default_a.get('codec')} audio not browser-decodable"
+    return "direct", "browser-compatible"
+
+
+def probe(video_id: str) -> dict:
+    """Probe + cache the playback decision for a video, keyed by (id, mtime)."""
+    video = scanner.by_id(video_id)
+    if not video:
+        raise FileNotFoundError("video not found")
+    path = video["path"]
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = 0
+    with _probe_lock:
+        cached = _probe_cache.get(video_id)
+        if cached and cached.get("mtime") == mtime:
+            return cached["info"]
+    info = _build_info(video_id, path, video.get("extension", ""))
+    with _probe_lock:
+        _probe_cache[video_id] = {"mtime": mtime, "info": info}
+    return info
+
+
+# ── HLS playlist ────────────────────────────────────────────────────────────────
+def playlist(video_id: str, variant: str) -> str:
+    """VOD media playlist on a fixed SEG_SECONDS grid from the known duration."""
+    dur = scanner.load_duration(video_id) or 0.0
+    full = int(dur // SEG_SECONDS)
+    rem = dur - full * SEG_SECONDS
+    # Drop a negligible trailing sliver (< 0.5s) — transcoding it yields an empty
+    # segment. Keep a meaningful remainder as a shorter final segment.
+    durations = [float(SEG_SECONDS)] * full
+    if rem >= 0.5:
+        durations.append(rem)
+    if not durations:                      # clips shorter than one segment
+        durations = [dur if dur > 0 else float(SEG_SECONDS)]
+
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        f"#EXT-X-TARGETDURATION:{SEG_SECONDS}",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+    ]
+    for i, seg_dur in enumerate(durations):
+        lines.append(f"#EXTINF:{seg_dur:.6f},")
+        lines.append(f"seg{i}.ts")
+    lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
+# ── segment transcoding ─────────────────────────────────────────────────────────
+def parse_variant(variant: str) -> tuple[int, int | None]:
+    m = _VARIANT_RE.match(variant)
+    if not m:
+        raise ValueError(f"bad variant: {variant}")
+    audio_idx = int(m.group(1))
+    s = m.group(2)
+    burn = None if s == "none" else int(s[len("burn"):])
+    return audio_idx, burn
+
+
+def segment_path(video_id: str, variant: str, n: int) -> Path:
+    return TRANSCODE_DIR / video_id / variant / f"seg{n}.ts"
+
+
+def _seg_lock(key: str) -> threading.Lock:
+    with _seg_locks_guard:
+        lk = _seg_locks.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _seg_locks[key] = lk
+        return lk
+
+
+def _touch(p: Path) -> None:
+    try:
+        os.utime(p, (time.time(), p.stat().st_mtime))
+    except OSError:
+        pass
+
+
+def _bitrate_for(height: int | None) -> str:
+    if not height:
+        return "4M"
+    if height <= 720:
+        return "5M"
+    if height <= 1080:
+        return "8M"
+    return "16M"
+
+
+def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
+                       audio_idx: int, burn_sub: int | None, tmp: Path) -> list[str]:
+    segstart = n * SEG_SECONDS
+    bv = _bitrate_for((info.get("video") or {}).get("height"))
+
+    bufsize = f"{int(bv.rstrip('M')) * 2}M"
+
+    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error"]
+    if _VT_DECODE:
+        cmd += ["-hwaccel", "videotoolbox"]
+
+    # -ss before -i = fast, 0-based seek (so -t 6 captures exactly one segment).
+    # -output_ts_offset then shifts the muxed timestamps to the segment's true
+    # position (seg1 → 6s, seg2 → 12s …) giving hls.js one continuous timeline;
+    # without the offset every segment would restart at 0 and playback would
+    # stall after the first.
+    if burn_sub is not None:
+        cmd += ["-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+        cmd += ["-filter_complex", f"[0:v:0][0:s:{burn_sub}]overlay[vo]",
+                "-map", "[vo]", "-map", f"0:a:{audio_idx}?"]
+    else:
+        cmd += ["-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+        cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?"]
+
+    if _VENC == "libx264":
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-g", "180", "-keyint_min", "180", "-sc_threshold", "0"]
+    else:
+        cmd += ["-c:v", _VENC, "-profile:v", "high",
+                "-b:v", bv, "-maxrate", bv, "-bufsize", bufsize]
+
+    cmd += ["-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ac", "2", "-b:a", "160k",
+            "-af", "aresample=async=1",
+            "-output_ts_offset", str(segstart),
+            "-muxdelay", "0", "-muxpreload", "0",
+            "-f", "mpegts", str(tmp)]
+    return cmd
+
+
+def ensure_segment(video_id: str, variant: str, n: int) -> Path:
+    """Return a cached segment, transcoding it on demand if missing."""
+    video = scanner.by_id(video_id)
+    if not video:
+        raise FileNotFoundError("video not found")
+    audio_idx, burn_sub = parse_variant(variant)
+
+    out = segment_path(video_id, variant, n)
+    if out.exists() and out.stat().st_size > 0:
+        _touch(out)
+        return out
+
+    key = f"{video_id}:{variant}:{n}"
+    with _seg_lock(key):
+        if out.exists() and out.stat().st_size > 0:   # produced while we waited
+            _touch(out)
+            return out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        info = probe(video_id)
+        ff = paths.bundled_bin("ffmpeg")
+        if not ff:
+            raise RuntimeError("ffmpeg not available")
+        tmp = out.parent / f"{out.name}.part"
+        cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp)
+        with _ff_semaphore:
+            r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
+        if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            if tmp.exists():
+                tmp.unlink()
+            err = r.stderr.decode("utf-8", "ignore")[:500] if r.stderr else ""
+            raise RuntimeError(f"ffmpeg segment failed: {err}")
+        os.replace(tmp, out)
+    return out
+
+
+# ── WebVTT subtitle sidecars ─────────────────────────────────────────────────────
+def webvtt(video_id: str, sub_idx: int) -> Path:
+    video = scanner.by_id(video_id)
+    if not video:
+        raise FileNotFoundError("video not found")
+    out = TRANSCODE_DIR / video_id / "subs" / f"{sub_idx}.vtt"
+    if out.exists() and out.stat().st_size > 0:
+        _touch(out)
+        return out
+    with _seg_lock(f"{video_id}:vtt:{sub_idx}"):
+        if out.exists() and out.stat().st_size > 0:
+            return out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ff = paths.bundled_bin("ffmpeg")
+        if not ff:
+            raise RuntimeError("ffmpeg not available")
+        tmp = out.parent / f"{sub_idx}.vtt.part"
+        cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error",
+               "-i", video["path"], "-map", f"0:s:{sub_idx}", "-f", "webvtt", str(tmp)]
+        with _ff_semaphore:
+            r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
+        if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            if tmp.exists():
+                tmp.unlink()
+            raise RuntimeError("subtitle extraction failed")
+        os.replace(tmp, out)
+    return out
+
+
+# ── cache management ──────────────────────────────────────────────────────────────
+def clear_all() -> int:
+    """Delete every cached transcode artifact; returns top-level entries removed."""
+    count = 0
+    if TRANSCODE_DIR.exists():
+        for child in TRANSCODE_DIR.iterdir():
+            try:
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+                count += 1
+            except OSError:
+                pass
+    with _probe_lock:
+        _probe_cache.clear()
+    return count
+
+
+def enforce_cap() -> None:
+    """Evict the least-recently-used files until under the size cap."""
+    files = []
+    total = 0
+    for p in TRANSCODE_DIR.rglob("*"):
+        if not p.is_file():
+            continue
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        files.append((st.st_atime, st.st_size, p))
+        total += st.st_size
+    if total <= _CACHE_CAP_BYTES:
+        return
+    files.sort(key=lambda t: t[0])   # oldest access first
+    for _atime, size, p in files:
+        if total <= _CACHE_CAP_BYTES:
+            break
+        try:
+            p.unlink()
+            total -= size
+        except OSError:
+            pass
+
+
+def _sweeper() -> None:
+    while True:
+        time.sleep(600)
+        try:
+            enforce_cap()
+        except Exception:
+            pass
+
+
+def start_cleanup_daemon() -> None:
+    threading.Thread(target=_sweeper, daemon=True).start()
+
+
+start_cleanup_daemon()

@@ -1,10 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { MediaPlayer, MediaProvider, Track } from '@vidstack/react'
+import { defaultLayoutIcons, DefaultVideoLayout } from '@vidstack/react/player/layouts/default'
+import Hls from 'hls.js'
+import '@vidstack/react/player/styles/default/theme.css'
+import '@vidstack/react/player/styles/default/layouts/video.css'
 import { api } from '../api'
 import VideoCard from '../components/VideoCard'
 import { useProfile } from '../context/ProfileContext'
 import { useWatchlist } from '../context/WatchlistContext'
 import styles from './Watch.module.css'
+
+// "Are you still watching?" gate — only for long videos, Netflix-style.
+const LONG_VIDEO_MIN_SECONDS = 60 * 60       // feature applies only above 60 min
+const STILL_WATCHING_IDLE_SECONDS = 30 * 60  // prompt after this much no-interaction playback
+const STILL_WATCHING_COUNTDOWN = 30          // seconds to confirm before auto-pausing
 
 function fmtDur(s) {
   if (!s) return null
@@ -15,6 +25,14 @@ function fmtSize(mb) { return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${m
 
 function validDuration(el) {
   return el && !isNaN(el.duration) && isFinite(el.duration) && el.duration > 0
+}
+
+function trackLabel(t, fallback) {
+  const parts = []
+  if (t.language) parts.push(t.language.toUpperCase())
+  if (t.title) parts.push(t.title)
+  if (t.channels) parts.push(`${t.channels}ch`)
+  return parts.length ? parts.join(' · ') : fallback
 }
 
 export default function Watch() {
@@ -36,12 +54,29 @@ export default function Watch() {
   const { ids: wlIds, toggle: wlToggle } = useWatchlist()
   const inWatchlist = wlIds.has(id)
   const [durationReady, setDurationReady] = useState(false)
-  const videoRef = useRef(null)
+  const videoRef = useRef(null)          // underlying <video> element (from provider)
+  const playerRef = useRef(null)         // Vidstack MediaPlayer instance
+  const [media, setMedia] = useState(null) // element in state → drives listener effects
   const lastSaveRef = useRef(0)
+
+  // Playback decision (direct vs HLS transcode) + track/subtitle lists
+  const [info, setInfo] = useState(null)
+  const [audioIdx, setAudioIdx] = useState(0)
+  const [burnIdx, setBurnIdx] = useState(null)
+  const [tracksOpen, setTracksOpen] = useState(false)
+  const pendingSeekRef = useRef(null)
 
   // Auto-advance: countdown to next video after current ends
   const [nextCountdown, setNextCountdown] = useState(null)
   const nextTimerRef = useRef(null)
+
+  // "Are you still watching?" gate (long videos only)
+  const [stillWatching, setStillWatching] = useState(null)  // null | 'prompt' | 'paused'
+  const [swCountdown, setSwCountdown] = useState(null)
+  const swStateRef = useRef(null)
+  const lastActivityRef = useRef(Date.now())
+  const swTimerRef = useRef(null)
+  useEffect(() => { swStateRef.current = stillWatching }, [stillWatching])
 
   // Keep a ref to latest (id, profile) for use in unmount cleanup
   const saveCtxRef = useRef({ id, profile })
@@ -68,12 +103,33 @@ export default function Watch() {
     setNextCountdown(null)
     clearTimeout(nextTimerRef.current)
     setDurationReady(false)
+    setStillWatching(null)
+    setSwCountdown(null)
+    lastActivityRef.current = Date.now()
     api.getVideo(id).then(setData).catch(console.error).finally(() => setLoading(false))
     // Scroll the active playlist item into view
     setTimeout(() => {
       trayRef.current?.querySelector('[data-active="true"]')
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
     }, 200)
+  }, [id])
+
+  // Decide direct-play vs transcode and load track/subtitle lists
+  useEffect(() => {
+    setInfo(null)
+    setAudioIdx(0)
+    setBurnIdx(null)
+    setTracksOpen(false)
+    api.getStreamInfo(id).then(i => {
+      setInfo(i)
+      if (i.mode === 'hls' && i.default_variant) {
+        const m = /^a(\d+)-s(none|burn\d+)$/.exec(i.default_variant)
+        if (m) {
+          setAudioIdx(Number(m[1]))
+          setBurnIdx(m[2] === 'none' ? null : Number(m[2].slice(4)))
+        }
+      }
+    }).catch(console.error)
   }, [id])
 
   // Load progress & watchlist once video is ready
@@ -100,15 +156,57 @@ export default function Watch() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [countdown])
 
+  // Current HLS variant (audio track + optional burned subtitle)
+  const variant = info?.mode === 'hls'
+    ? `a${audioIdx}-s${burnIdx == null ? 'none' : 'burn' + burnIdx}`
+    : null
+
+  // Media source for the player: raw file (direct) or HLS playlist (transcode)
+  const src = useMemo(() => {
+    if (!info) return undefined
+    if (info.mode === 'direct') {
+      return { src: api.streamUrl(id), type: info.ext === 'webm' ? 'video/webm' : 'video/mp4' }
+    }
+    return { src: api.hlsUrl(id, variant), type: 'application/x-mpegurl' }
+  }, [info, id, variant])
+
+  const textSubs = info?.subtitles?.filter(s => s.type === 'text') ?? []
+  const imageSubs = info?.subtitles?.filter(s => s.burn_only) ?? []
+  const hasTrackMenu = info?.mode === 'hls' && ((info.audio?.length ?? 0) > 1 || imageSubs.length > 0)
+
+  // Capture the underlying <video> element and inject the local hls.js build
+  const onProviderChange = useCallback((provider) => {
+    if (!provider) return
+    if (provider.type === 'hls') {
+      provider.library = Hls   // offline: use the bundled build, no CDN fetch
+      // On-demand transcoding means a freshly-seeked segment may take a second
+      // or two to produce, and independently-encoded segments can leave tiny
+      // joins. Make hls.js patient and tolerant so seeking doesn't stall.
+      provider.config = {
+        maxBufferHole: 1,               // jump gaps up to 1s at segment joins
+        maxFragLookUpTolerance: 0.5,
+        fragLoadingTimeOut: 60000,      // allow slow cold transcodes on seek
+        fragLoadingMaxRetry: 8,
+        fragLoadingRetryDelay: 500,
+        nudgeMaxRetry: 15,              // nudge harder past a stall before giving up
+        nudgeOffset: 0.2,
+        highBufferWatchdogPeriod: 1,
+        appendErrorMaxRetry: 10,
+      }
+    }
+    const el = provider.video ?? null
+    videoRef.current = el
+    setMedia(el)
+  }, [])
+
   // Track when the browser has loaded enough metadata to know duration
   useEffect(() => {
-    const el = videoRef.current
-    if (!el) return
-    const onMeta = () => setDurationReady(validDuration(el))
-    el.addEventListener('loadedmetadata', onMeta)
-    if (validDuration(el)) setDurationReady(true) // already loaded
-    return () => el.removeEventListener('loadedmetadata', onMeta)
-  }, [data])
+    if (!media) return
+    const onMeta = () => setDurationReady(validDuration(media))
+    media.addEventListener('loadedmetadata', onMeta)
+    if (validDuration(media)) setDurationReady(true)
+    return () => media.removeEventListener('loadedmetadata', onMeta)
+  }, [media])
 
   const doSave = useCallback((el, vidId, prof) => {
     if (!el || !validDuration(el) || !prof) return
@@ -135,17 +233,16 @@ export default function Watch() {
 
   // Attach playback listeners
   useEffect(() => {
-    const el = videoRef.current
-    if (!el || !data || !profile) return
-    el.addEventListener('timeupdate', saveProgress)
-    el.addEventListener('pause', saveNow)
-    el.addEventListener('ended', saveNow)
+    if (!media || !data || !profile) return
+    media.addEventListener('timeupdate', saveProgress)
+    media.addEventListener('pause', saveNow)
+    media.addEventListener('ended', saveNow)
     return () => {
-      el.removeEventListener('timeupdate', saveProgress)
-      el.removeEventListener('pause', saveNow)
-      el.removeEventListener('ended', saveNow)
+      media.removeEventListener('timeupdate', saveProgress)
+      media.removeEventListener('pause', saveNow)
+      media.removeEventListener('ended', saveNow)
     }
-  }, [data, profile, saveProgress, saveNow])
+  }, [media, data, profile, saveProgress, saveNow])
 
   // Save progress when navigating away (unmount)
   useEffect(() => {
@@ -155,35 +252,17 @@ export default function Watch() {
     }
   }, [doSave])
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const el = videoRef.current
-    if (!el) return
-    const handler = (e) => {
-      if (e.target.tagName === 'INPUT') return
-      if (e.key === ' ' || e.key === 'k') { e.preventDefault(); el.paused ? el.play() : el.pause() }
-      if (e.key === 'ArrowRight') el.currentTime += 10
-      if (e.key === 'ArrowLeft')  el.currentTime -= 10
-      if (e.key === 'f') el.requestFullscreen?.()
-      if (e.key === 'm') el.muted = !el.muted
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [data])
-
   // Auto-advance: fire countdown when video ends and playlist has a next video
   useEffect(() => {
-    const el = videoRef.current
-    if (!el) return
+    if (!media) return
     const onEnded = () => {
       const cur = plRef.current
       if (!cur || cur.currentIndex >= cur.videos.length - 1) return
       setNextCountdown(3)
     }
-    el.addEventListener('ended', onEnded)
-    return () => el.removeEventListener('ended', onEnded)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data])
+    media.addEventListener('ended', onEnded)
+    return () => media.removeEventListener('ended', onEnded)
+  }, [media])
 
   // Tick the auto-advance countdown
   useEffect(() => {
@@ -195,6 +274,73 @@ export default function Watch() {
     nextTimerRef.current = setTimeout(() => setNextCountdown(n => n - 1), 1000)
     return () => clearTimeout(nextTimerRef.current)
   }, [nextCountdown, goToPlaylistVideo])
+
+  // "Are you still watching?" — only for videos longer than 60 minutes
+  const isLong = (data?.video?.duration ?? info?.duration ?? 0) > LONG_VIDEO_MIN_SECONDS
+
+  // Track user interaction; prompt after a long idle stretch during playback
+  useEffect(() => {
+    if (!isLong) return
+    const bump = () => { lastActivityRef.current = Date.now() }
+    const events = ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel']
+    events.forEach(e => window.addEventListener(e, bump, { passive: true }))
+    const iv = setInterval(() => {
+      const el = videoRef.current
+      if (!el || el.paused || swStateRef.current !== null) return
+      if (Date.now() - lastActivityRef.current >= STILL_WATCHING_IDLE_SECONDS * 1000) {
+        setStillWatching('prompt')
+        setSwCountdown(STILL_WATCHING_COUNTDOWN)
+      }
+    }, 5000)
+    return () => {
+      events.forEach(e => window.removeEventListener(e, bump))
+      clearInterval(iv)
+    }
+  }, [isLong])
+
+  // While the prompt shows the video keeps playing; pause if it isn't confirmed
+  useEffect(() => {
+    if (stillWatching !== 'prompt' || swCountdown === null) return
+    if (swCountdown === 0) {
+      videoRef.current?.pause()
+      setStillWatching('paused')
+      setSwCountdown(null)
+      return
+    }
+    swTimerRef.current = setTimeout(() => setSwCountdown(c => c - 1), 1000)
+    return () => clearTimeout(swTimerRef.current)
+  }, [stillWatching, swCountdown])
+
+  const confirmStillWatching = () => {
+    clearTimeout(swTimerRef.current)
+    lastActivityRef.current = Date.now()
+    const wasPaused = stillWatching === 'paused'
+    setStillWatching(null)
+    setSwCountdown(null)
+    if (wasPaused) videoRef.current?.play()
+  }
+
+  // Restore playback position after an audio/subtitle variant switch reloads the source
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el || pendingSeekRef.current == null) return
+    const t = pendingSeekRef.current
+    pendingSeekRef.current = null
+    const onLoaded = () => {
+      try { el.currentTime = t; el.play() } catch { /* ignore */ }
+      el.removeEventListener('loadeddata', onLoaded)
+    }
+    el.addEventListener('loadeddata', onLoaded)
+    return () => el.removeEventListener('loadeddata', onLoaded)
+  }, [variant])
+
+  const switchVariant = (nextAudio, nextBurn) => {
+    const el = videoRef.current
+    pendingSeekRef.current = el ? el.currentTime : null
+    setAudioIdx(nextAudio)
+    setBurnIdx(nextBurn)
+    setTracksOpen(false)
+  }
 
   const cancelNextAdvance = () => {
     clearTimeout(nextTimerRef.current)
@@ -229,15 +375,76 @@ export default function Watch() {
   return (
     <main className={`page ${styles.page}`}>
       <div className={styles.playerWrap}>
-        <video
-          ref={videoRef}
-          key={video.id}
-          className={styles.player}
-          src={api.streamUrl(video.id)}
-          controls
-          autoPlay={!resumePos}
-          playsInline
-        />
+        {src ? (
+          <MediaPlayer
+            ref={playerRef}
+            key={video.id}
+            className={styles.player}
+            src={src}
+            autoPlay={!resumePos}
+            playsInline
+            onProviderChange={onProviderChange}
+          >
+            <MediaProvider>
+              {textSubs.map(s => (
+                <Track
+                  key={s.index}
+                  src={api.subUrl(id, s.index)}
+                  kind="subtitles"
+                  label={trackLabel(s, `Subtitle ${s.index + 1}`)}
+                  lang={s.language || undefined}
+                />
+              ))}
+            </MediaProvider>
+            <DefaultVideoLayout icons={defaultLayoutIcons} />
+          </MediaPlayer>
+        ) : (
+          <div className={styles.playerLoading} />
+        )}
+
+        {/* Audio track + burned-subtitle menu (transcoded files only) */}
+        {hasTrackMenu && (
+          <div className={styles.trackMenu}>
+            <button
+              className={styles.trackBtn}
+              onClick={() => setTracksOpen(o => !o)}
+              title="Audio & subtitle tracks"
+            >⚙ Tracks</button>
+            {tracksOpen && (
+              <div className={styles.trackPanel}>
+                {(info.audio?.length ?? 0) > 1 && (
+                  <>
+                    <div className={styles.trackGroup}>Audio</div>
+                    {info.audio.map(a => (
+                      <button
+                        key={a.index}
+                        className={`${styles.trackItem} ${a.index === audioIdx ? styles.trackActive : ''}`}
+                        onClick={() => switchVariant(a.index, burnIdx)}
+                      >{trackLabel(a, `Track ${a.index + 1}`)}</button>
+                    ))}
+                  </>
+                )}
+                {imageSubs.length > 0 && (
+                  <>
+                    <div className={styles.trackGroup}>Subtitles (burned-in)</div>
+                    <button
+                      className={`${styles.trackItem} ${burnIdx == null ? styles.trackActive : ''}`}
+                      onClick={() => switchVariant(audioIdx, null)}
+                    >Off</button>
+                    {imageSubs.map(s => (
+                      <button
+                        key={s.index}
+                        className={`${styles.trackItem} ${s.index === burnIdx ? styles.trackActive : ''}`}
+                        onClick={() => switchVariant(audioIdx, s.index)}
+                      >{trackLabel(s, `Subtitle ${s.index + 1}`)}</button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {resumePos && (
           <div className={styles.resumeOverlay}>
             <div className={styles.resumeBox}>
@@ -287,6 +494,34 @@ export default function Watch() {
           <div className={styles.nextToast}>
             <span>Playing next in {nextCountdown}s…</span>
             <button className={styles.nextToastCancel} onClick={cancelNextAdvance}>Cancel</button>
+          </div>
+        )}
+
+        {/* "Are you still watching?" gate (long videos) */}
+        {stillWatching && (
+          <div className={styles.swOverlay}>
+            <div className={styles.resumeBox}>
+              <div className={styles.resumeIcon}>👀</div>
+              <p className={styles.resumeText}>
+                {stillWatching === 'paused'
+                  ? <>Paused — we didn’t detect any activity.<br/>Ready to keep watching?</>
+                  : <>Are you still watching?</>}
+              </p>
+              <div className={styles.resumeActions}>
+                <button className={styles.resumeBtn} onClick={confirmStillWatching}>
+                  {stillWatching === 'paused' ? 'Resume' : "I'm still watching"}
+                </button>
+              </div>
+              {stillWatching === 'prompt' && swCountdown !== null && (
+                <div className={styles.countdownBar}>
+                  <div
+                    className={styles.countdownFill}
+                    style={{ width: `${(swCountdown / STILL_WATCHING_COUNTDOWN) * 100}%` }}
+                  />
+                  <span className={styles.countdownLabel}>Pausing in {swCountdown}s</span>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
