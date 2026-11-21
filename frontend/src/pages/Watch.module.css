@@ -16,11 +16,14 @@
   position: relative;
   background: #000;
   width: 100%;
+  display: flex;
+  justify-content: center;
 }
 
 .player {
   width: 100%;
-  max-height: min(90vh, calc(100vw * 0.5625));
+  max-width: calc((100vh - var(--nav-h)) * 16 / 9);
+  max-height: calc(100vh - var(--nav-h));
   display: block;
   line-height: normal;
   outline: none;
@@ -447,8 +450,9 @@ kbd {
 /* ── Player loading placeholder (while probing format) ───────────────── */
 .playerLoading {
   width: 100%;
+  max-width: calc((100vh - var(--nav-h)) * 16 / 9);
+  max-height: calc(100vh - var(--nav-h));
   aspect-ratio: 16 / 9;
-  max-height: min(90vh, calc(100vw * 0.5625));
   background: #000;
 }
 
