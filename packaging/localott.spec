@@ -26,6 +26,22 @@ def _host_key():
 
 
 VENDOR = os.path.join(BACKEND, "vendor", _host_key())
+ICONS  = os.path.join(ROOT, "packaging", "icons")
+
+
+def _icon_path() -> str | None:
+    """Return the platform-appropriate icon file, or None if not found."""
+    candidates = {
+        "Darwin":  os.path.join(ICONS, "localott.icns"),
+        "Linux":   os.path.join(ICONS, "localott.png"),
+        "Windows": os.path.join(ICONS, "localott.ico"),
+    }
+    path = candidates.get(platform.system())
+    if path and os.path.isfile(path):
+        return path
+    print(f"[localott.spec] WARNING: icon not found at {path} — run packaging/make_icons.py")
+    return None
+
 
 # ── bundled assets ──────────────────────────────────────────────────────────
 datas = []
@@ -97,6 +113,7 @@ exe = EXE(
     upx=False,
     runtime_tmpdir=None,
     console=True,
+    icon=_icon_path(),
     disable_windowed_traceback=False,
     target_arch=None,
     codesign_identity=None,

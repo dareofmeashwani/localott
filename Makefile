@@ -60,13 +60,15 @@ PY := backend/.venv/bin/python
 # Build a single self-contained executable (frontend + backend + ffmpeg/aria2c)
 # for the host platform. Output: dist/localott
 binary:
-	@echo "== 1/4 building frontend =="
+	@echo "== 1/5 building frontend =="
 	cd frontend && npm install && npm run build
-	@echo "== 2/4 installing python build deps =="
+	@echo "== 2/5 installing python build deps =="
 	$(PY) -m pip install -q -r backend/requirements.txt
-	@echo "== 3/4 fetching native binaries (ffmpeg/ffprobe/aria2c) =="
+	@echo "== 3/5 generating app icons =="
+	python3 packaging/make_icons.py
+	@echo "== 4/5 fetching native binaries (ffmpeg/ffprobe/aria2c) =="
 	$(PY) packaging/fetch_binaries.py
-	@echo "== 4/4 running PyInstaller =="
+	@echo "== 5/5 running PyInstaller =="
 	$(PY) -m PyInstaller --noconfirm --clean --distpath dist packaging/localott.spec
 	@echo "\nDone -> dist/localott"
 

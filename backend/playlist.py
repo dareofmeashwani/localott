@@ -1,25 +1,43 @@
 """
 Playlist auto-detection: groups videos in a folder by filename similarity.
 
-Algorithm:
-  1. Normalize each filename stem (strip episode markers, numbers).
-  2. Prefix grouping: sort normalized names alphabetically, then greedily
-     merge any two videos whose normalized names share a common leading
-     token sequence of ≥ 2 tokens.  Exact matches are a free special case.
-  3. Folder fallback: if folder_name is supplied and no filename-based
-     playlists formed, treat all videos as one playlist named after the
-     folder.  Intended for YouTube playlist subfolders where every file
-     has a unique title but they all belong to the same playlist.
+Algorithm (in priority order):
+  1. Sequence-based grouping: files carrying a recognisable episode/sequence
+     marker (SxxExx, NxNN, EP/Part+N, leading/trailing plain numbers, etc.)
+     are extracted for their "base" name (the tokens before the marker, with
+     quality/release tags stripped).  Files sharing the same normalised base
+     form a playlist — a single-token base qualifies when the marker is
+     unambiguous.
+
+  2. Number-only grouping: filename stems that normalise to a pure number
+     ("001.mp4", "002.mp4") are always grouped together under one entry.
+
+  3. Prefix grouping: files WITHOUT any sequence marker are grouped when their
+     normalised names share ≥ _MIN_PREFIX_TOKENS leading tokens.
+
+  4. Folder fallback: when folder_name is supplied and ≥ 2 ungrouped videos
+     remain with no filename-based playlists formed at all, they form one
+     playlist named after the folder (e.g. a YouTube playlist subfolder where
+     every file has a unique title).  Additionally, if remaining ungrouped
+     files all carry leading sequence numbers ("001 Title", "002 Title") but
+     differ in name, they are grouped under the folder name even when other
+     playlists already exist.
 
 Examples
 --------
-  "The.Office.S01E01.Pilot"       → "the office pilot"  ─┐  common prefix
-  "The.Office.S01E02.Diversity"   → "the office diversity" ┘  "the office" ✓
+  "The.Office.S01E01.Pilot.1080p"       → base "the office"   ─┐  seq group
+  "The.Office.S01E02.Diversity.Day.720p" → base "the office"   ┘  "The Office"
 
-  "DJI_0001" / "DJI_0002"        → "dji" / "dji"   → exact match ✓
+  "Doctor.Who.1x01.Rose.BluRay"          → base "doctor who"  ─┐
+  "Doctor.Who.1x02.The.End.of.the.World" → base "doctor who"  ┘  prefix
 
-  "Never Gonna Give You Up.mp4"   ─┐  nothing in common →
-  "Despacito.mp4"                  ┘  folder_name "My_Playlist" used ✓
+  "EP01_Introduction.mp4"                → base ""  ─┐  seq group, folder name
+  "EP02_Advanced_Topics.mp4"             → base ""  ┘  used as title if available
+
+  "001_Never Gonna Give You Up.mp4"      → base "never gonna give you up"  ─┐  all leading-
+  "002_Despacito.mp4"                    → base "despacito"                 ┘  num → folder
+
+  "DJI_0001.mp4" / "DJI_0002.mp4"       → base "dji"  →  seq group "Dji"
 """
 
 import hashlib
@@ -27,29 +45,155 @@ import re
 from pathlib import Path
 
 
-# ── normalisation ─────────────────────────────────────────────────────────────
+# ── constants ─────────────────────────────────────────────────────────────────
+
+_MIN_PREFIX_TOKENS = 2   # min shared tokens for prefix-only groups
+
+
+# ── quality / release-tag patterns ───────────────────────────────────────────
+
+_QUALITY_RE = re.compile(
+    r'\b(?:'
+    r'2160p|1080[pi]|720p|480p|360p|4k|uhd'
+    r'|blu[e]?[_\-]?ray|bdrip|brrip|dvdrip|dvdscr|web[_\-]?dl|webrip|hdtv|hdrip'
+    r'|x265|x264|hevc|h265|h264|avc|xvid|divx|av1'
+    r'|aac|ac3|dts|flac|truehd|opus|mp3'
+    r'|10bit|8bit|hdr10?|dovi|dolby|atmos'
+    r'|remux|extended|theatrical|unrated|remastered|proper|repack'
+    r')\b',
+    re.IGNORECASE,
+)
+_YEAR_RE = re.compile(r'\b(?:19|20)\d{2}\b')
+
+
+# ── sequence-marker patterns (most-specific first) ────────────────────────────
+
+_SEQ_PATS: list[re.Pattern] = [
+    re.compile(r's\d{1,3}[._\- ]*[ex]\d{1,4}', re.IGNORECASE),                        # S01E01, S1 E1
+    re.compile(r'\b\d{1,2}[x\xd7]\d{2,4}\b'),                                          # 1x01, 2×10
+    re.compile(r'\b(?:ep(?:isode)?|part|pt|vol(?:ume)?|chapter|ch)\s*\d+\b', re.IGNORECASE),
+    re.compile(r'\bseason\s*\d+\b', re.IGNORECASE),
+]
+
+# Plain leading/trailing/pure number (weakest signal — last resort)
+_LEADING_NUM_RE  = re.compile(r'^(\d{1,5})\s+(.*\S)')
+_TRAILING_NUM_RE = re.compile(r'^(\S.*\S)\s+(\d{1,5})$')
+_PURE_NUM_RE     = re.compile(r'^\d+$')
+
+
+# ── normalisation helpers ─────────────────────────────────────────────────────
+
+def _tokenize(stem: str) -> str:
+    """Lowercase and collapse separators to single spaces."""
+    s = stem.lower()
+    s = re.sub(r'[._\-\s]+', ' ', s)
+    return s.strip()
+
+
+def _strip_tags(tokens: str) -> str:
+    """Remove quality/codec/release tags, years, and brackets."""
+    s = _QUALITY_RE.sub(' ', tokens)
+    s = _YEAR_RE.sub(' ', s)
+    s = re.sub(r'[\[\](){}]+', ' ', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def _extract_base(stem: str) -> tuple[str, bool]:
+    """
+    Split a filename stem into ``(base_key, has_sequence)``.
+
+    base_key     — normalised tokens *before* the first sequence marker, with
+                   quality and release tags stripped.
+    has_sequence — True when any recognisable marker was found.
+    """
+    tokens = _tokenize(stem)
+    clean  = _strip_tags(tokens)
+
+    # Look for explicit episode/sequence markers
+    earliest = len(clean)
+    for pat in _SEQ_PATS:
+        m = pat.search(clean)
+        if m and m.start() < earliest:
+            earliest = m.start()
+
+    if earliest < len(clean):
+        return clean[:earliest].strip(), True
+
+    # Leading number: "001 Some Title" or "01. Some Title"
+    m = _LEADING_NUM_RE.match(clean)
+    if m:
+        return m.group(2).strip(), True
+
+    # Trailing number: "Some Title 03"
+    m = _TRAILING_NUM_RE.match(clean)
+    if m:
+        return m.group(1).strip(), True
+
+    # Pure number filename ("0001", "042")
+    if _PURE_NUM_RE.match(clean):
+        return '', True
+
+    return clean, False
+
+
+def _has_leading_num(stem: str) -> bool:
+    """True when the stem starts with a plain sequence number."""
+    tokens = _tokenize(stem)
+    clean  = _strip_tags(tokens)
+    return bool(_LEADING_NUM_RE.match(clean))
+
+
+# ── normalisation for prefix-grouping (phase 3) ───────────────────────────────
 
 def _normalize(stem: str) -> str:
-    """Strip sequential numbers and episode markers → groupable base name."""
-    s = stem.lower()
-    s = re.sub(r's\d{1,3}e\d{1,4}', '', s)
-    s = re.sub(
-        r'\b(episode|ep|part|pt|vol|volume|chapter|ch)[\s._-]*\d+\b',
-        '', s, flags=re.IGNORECASE,
-    )
-    s = re.sub(r'(?<![a-z])\d+(?![a-z])', '', s)
-    s = re.sub(r'[._\-\s]+', ' ', s).strip()
-    return s
+    """
+    Strip sequence markers, quality tags, and standalone digits to produce
+    a base token string suitable for prefix-based comparison.
+    """
+    tokens = _tokenize(stem)
+    clean  = _strip_tags(tokens)
+    for pat in _SEQ_PATS:
+        clean = pat.sub(' ', clean)
+    # Remove standalone numbers (not embedded in a word like "h264")
+    clean = re.sub(r'(?<![a-z])\d+(?![a-z])', ' ', clean)
+    return re.sub(r'\s+', ' ', clean).strip()
 
+
+# ── sort key ─────────────────────────────────────────────────────────────────
 
 def _sort_key(stem: str) -> tuple[int, int]:
     """Natural-sort key for ordering playlist entries."""
-    m = re.search(r's(\d+)e(\d+)', stem, re.IGNORECASE)
+    s = stem.lower()
+
+    # SxxExx  /  Sx Ex
+    m = re.search(r's(\d+)[._\- ]*[ex](\d+)', s, re.IGNORECASE)
     if m:
         return (int(m.group(1)), int(m.group(2)))
-    nums = re.findall(r'\d+', stem)
+
+    # NxNN  (1x01)
+    m = re.search(r'\b(\d{1,2})[x\xd7](\d{2,4})\b', s)
+    if m:
+        return (int(m.group(1)), int(m.group(2)))
+
+    # EP/Part/Vol + number
+    m = re.search(
+        r'\b(?:ep(?:isode)?|part|pt|vol(?:ume)?|chapter|ch)\s*(\d+)\b',
+        s, re.IGNORECASE,
+    )
+    if m:
+        return (0, int(m.group(1)))
+
+    # Leading number  ("001 Title")
+    m = re.match(r'^(\d+)\s', s)
+    if m:
+        return (0, int(m.group(1)))
+
+    # Any trailing number in the stem
+    nums = re.findall(r'\d+', s)
     return (0, int(nums[-1])) if nums else (0, 0)
 
+
+# ── title helpers ─────────────────────────────────────────────────────────────
 
 def _title(base: str) -> str:
     if not base:
@@ -57,8 +201,12 @@ def _title(base: str) -> str:
     return " ".join(w.capitalize() for w in base.split())
 
 
+def _clean_folder_name(name: str) -> str:
+    s = re.sub(r'[_\-]+', ' ', name)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
 def _common_prefix_tokens(a: str, b: str) -> list[str]:
-    """Return the common leading tokens of two space-separated strings."""
     out = []
     for x, y in zip(a.split(), b.split()):
         if x == y:
@@ -68,34 +216,42 @@ def _common_prefix_tokens(a: str, b: str) -> list[str]:
     return out
 
 
-def _clean_folder_name(name: str) -> str:
-    """Turn a raw directory name into a playlist title string."""
-    s = re.sub(r'[_\-]+', ' ', name)
-    return re.sub(r'\s+', ' ', s).strip()
+# ── grouping helpers ──────────────────────────────────────────────────────────
 
+def _sequence_group(
+    videos: list[dict],
+) -> tuple[dict[str, list[dict]], list[dict]]:
+    """
+    Phase 1: partition videos into those with a sequence marker (grouped by
+    their base name) and those without (returned as *ungrouped*).
+    """
+    groups: dict[str, list[dict]] = {}
+    ungrouped: list[dict] = []
 
-# ── prefix-aware grouping ─────────────────────────────────────────────────────
+    for v in videos:
+        stem = Path(v.get("filename") or v.get("name") or "").stem
+        base, has_seq = _extract_base(stem)
+        if has_seq:
+            groups.setdefault(base, []).append(v)
+        else:
+            ungrouped.append(v)
 
-_MIN_PREFIX_TOKENS = 2   # minimum shared tokens to count as "same series"
+    return groups, ungrouped
 
 
 def _prefix_group(videos: list[dict]) -> dict[str, list[dict]]:
     """
-    Group videos by common leading token prefix (≥ _MIN_PREFIX_TOKENS).
-
-    Sorts normalized names alphabetically so similar names are adjacent, then
-    uses a greedy O(n²) scan — fine for typical folder sizes (< 1000 files).
-    Number-only filenames (normalized to "") are grouped together as a special
-    case so sequences like 001.mp4, 002.mp4 still form a playlist.
+    Phase 3: group videos WITHOUT sequence markers by common leading token
+    prefix.  Requires ≥ _MIN_PREFIX_TOKENS shared tokens and ≥ 2 members.
+    Uses a greedy alphabetical scan — O(n²), fine for typical folder sizes.
     """
     if not videos:
         return {}
 
-    keyed: list[tuple[str, dict]] = []
-    for v in videos:
-        stem = Path(v.get("filename") or v.get("name") or "").stem
-        keyed.append((_normalize(stem), v))
-
+    keyed: list[tuple[str, dict]] = [
+        (_normalize(Path(v.get("filename") or v.get("name") or "").stem), v)
+        for v in videos
+    ]
     keyed.sort(key=lambda x: x[0])
 
     groups: dict[str, list[dict]] = {}
@@ -123,11 +279,28 @@ def _prefix_group(videos: list[dict]) -> dict[str, list[dict]]:
             if len(prefix) >= _MIN_PREFIX_TOKENS:
                 group.append(keyed[j][1])
                 used[j] = True
-                group_key = " ".join(prefix)   # narrow to the shared prefix
+                group_key = " ".join(prefix)
 
-        groups[group_key] = group
+        if len(group) >= 2:
+            groups[group_key] = group
 
     return groups
+
+
+def _make_playlist(title_key: str, videos: list[dict], id_seed: str) -> dict:
+    ordered = sorted(
+        videos,
+        key=lambda v: _sort_key(Path(v.get("filename") or v.get("name") or "").stem),
+    )
+    pl_id = "pl_" + hashlib.md5(id_seed.encode()).hexdigest()[:12]
+    return {
+        "type":         "playlist",
+        "id":           pl_id,
+        "title":        _title(title_key),
+        "video_count":  len(ordered),
+        "thumbnail_id": ordered[0]["id"],
+        "videos":       ordered,
+    }
 
 
 # ── public API ─────────────────────────────────────────────────────────────────
@@ -136,65 +309,67 @@ def detect(videos: list[dict], folder_name: str | None = None) -> list[dict]:
     """
     Group a flat list of video dicts into playlists where possible.
 
-    folder_name: base name of the directory these videos live in.
-                 Used as a fallback playlist title when no filename-based
-                 groups form (e.g. YouTube playlist subfolders where every
-                 video has a unique title).
+    ``folder_name`` is the raw directory name (not full path).  Used as a
+    playlist title fallback when files have no common name base (e.g. a
+    YouTube playlist subfolder where every file has a unique title).
 
     Returns a mixed list:
-      • {"type": "video",    ...original_fields}
-      • {"type": "playlist", id, title, video_count, thumbnail_id, videos: [...]}
+      {"type": "playlist", id, title, video_count, thumbnail_id, videos: [...]}
+      {"type": "video",    ...original_fields}
     """
     if not videos:
         return []
 
-    groups = _prefix_group(videos)
-
-    result: list[dict] = []
+    result:    list[dict] = []
     ungrouped: list[dict] = []
 
-    for key, group in groups.items():
+    # ── Phase 1: sequence-based grouping ─────────────────────────────────────
+    seq_groups, non_seq = _sequence_group(videos)
+
+    for base, group in seq_groups.items():
         if len(group) >= 2:
-            ordered = sorted(
-                group,
-                key=lambda v: _sort_key(
-                    Path(v.get("filename") or v.get("name") or "").stem
-                ),
-            )
-            pl_id = "pl_" + hashlib.md5(key.encode()).hexdigest()[:12]
-            result.append({
-                "type":         "playlist",
-                "id":           pl_id,
-                "title":        _title(key),
-                "video_count":  len(ordered),
-                "thumbnail_id": ordered[0]["id"],
-                "videos":       ordered,
-            })
+            # Empty base means filename was number-only or started with the
+            # episode marker — use folder name as the display title if available.
+            if not base and folder_name:
+                display = _clean_folder_name(folder_name)
+            else:
+                display = base
+            result.append(_make_playlist(display, group, (base or folder_name or "num") + "_seq"))
         else:
-            ungrouped.extend(group)
+            # Singleton — push back for prefix-grouping or folder fallback
+            non_seq.extend(group)
 
-    # Folder fallback — used when filename matching produced no playlists at all.
-    # Treats every remaining video as part of one playlist named after the folder.
-    if folder_name and not result and len(ungrouped) >= 2:
-        folder_title = _title(_clean_folder_name(folder_name))
-        key = _normalize(folder_title)
-        pl_id = "pl_" + hashlib.md5((folder_name + "_folder").encode()).hexdigest()[:12]
-        ordered = sorted(
-            ungrouped,
-            key=lambda v: _sort_key(
-                Path(v.get("filename") or v.get("name") or "").stem
-            ),
-        )
-        result.append({
-            "type":         "playlist",
-            "id":           pl_id,
-            "title":        folder_title,
-            "video_count":  len(ordered),
-            "thumbnail_id": ordered[0]["id"],
-            "videos":       ordered,
-        })
-        ungrouped = []
+    # ── Phase 2: prefix grouping (files without sequence markers) ─────────────
+    prefix_groups = _prefix_group(non_seq)
+    grouped_in_prefix = {v["id"] for g in prefix_groups.values() for v in g}
 
+    for key, group in prefix_groups.items():
+        result.append(_make_playlist(key, group, key + "_prefix"))
+
+    ungrouped = [v for v in non_seq if v["id"] not in grouped_in_prefix]
+
+    # ── Phase 3: folder fallback ───────────────────────────────────────────────
+    if folder_name and len(ungrouped) >= 2:
+        folder_display = _clean_folder_name(folder_name)
+        folder_seed    = folder_name + "_folder"
+
+        if not result:
+            # No playlists at all → the whole folder is one playlist
+            result.append(_make_playlist(folder_display, ungrouped, folder_seed))
+            ungrouped = []
+
+        else:
+            # Playlists exist but leftovers are all "001_UniqueTitle" style →
+            # they're a numbered playlist too (e.g. yt-dlp downloaded tracks)
+            all_leading = all(
+                _has_leading_num(Path(v.get("filename") or v.get("name") or "").stem)
+                for v in ungrouped
+            )
+            if all_leading:
+                result.append(_make_playlist(folder_display, ungrouped, folder_seed + "_num"))
+                ungrouped = []
+
+    # Remaining stand-alone videos
     result.extend({"type": "video", **v} for v in ungrouped)
 
     result.sort(key=lambda x: (
