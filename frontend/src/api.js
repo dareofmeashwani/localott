@@ -1,5 +1,11 @@
 const BASE = import.meta.env.VITE_API_URL || ''
 
+// Absolute base for media URLs sent to Cast receivers — relative paths can't
+// be resolved by the Chromecast (a separate device on the LAN).
+function mediaBase() {
+  return import.meta.env.VITE_API_URL || window.location.origin
+}
+
 async function get(path) {
   const res = await fetch(BASE + path)
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
@@ -64,12 +70,31 @@ export const api = {
   getDownloads:         () => get('/api/downloads'),
   retryDownload:        (id) => post(`/api/downloads/${id}/retry`, {}),
   retrySubDownload:     (itemId, subId) => post(`/api/downloads/${itemId}/items/${subId}/retry`, {}),
+  renumberPlaylist:     (id) => post(`/api/downloads/${id}/renumber`, {}),
   deleteDownload:       (id) => del(`/api/downloads/${id}`),
+
+  // Uploads
+  prepareUploads: (files) => post('/api/uploads/prepare', { files }),
+  uploadFile: (uploadId, file, onProgress) => new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    if (onProgress) {
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) onProgress(Math.round(e.loaded / e.total * 100))
+      })
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText))
+      else reject(new Error(`${xhr.status} ${xhr.statusText}`))
+    }
+    xhr.onerror = () => reject(new Error('Upload failed'))
+    xhr.open('POST', (BASE || '') + `/api/uploads/${uploadId}`)
+    xhr.send(file)
+  }),
 
   // URLs
   thumbnailUrl: (id) => `${BASE}/api/thumbnail/${id}`,
-  streamUrl:    (id) => `${BASE}/api/stream/${id}`,
+  streamUrl:    (id) => `${mediaBase()}/api/stream/${id}`,
   getStreamInfo: (id) => get(`/api/stream/${id}/info`),
-  hlsUrl:       (id, variant) => `${BASE}/api/stream/${id}/hls/${variant}/index.m3u8`,
-  subUrl:       (id, subIdx) => `${BASE}/api/stream/${id}/subs/${subIdx}.vtt`,
+  hlsUrl:       (id, variant) => `${mediaBase()}/api/stream/${id}/hls/${variant}/index.m3u8`,
+  subUrl:       (id, subIdx) => `${mediaBase()}/api/stream/${id}/subs/${subIdx}.vtt`,
 }

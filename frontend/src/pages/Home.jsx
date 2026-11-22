@@ -125,12 +125,13 @@ export default function Home({ scanning, scanCount = 0 }) {
           {scanning && <span className={styles.scanBadge}>scanning…</span>}
         </h2>
         <div className={styles.grid}>
-          {allVideos.map(video => (
-            <VideoCard
-              key={video.id}
-              video={video}
-              progress={progressMap[video.id] ?? null}
-            />
+          {allVideos.map((video, i) => (
+            <div key={video.id} className={styles.gridItem} style={{ '--i': Math.min(i, 24) }}>
+              <VideoCard
+                video={video}
+                progress={progressMap[video.id] ?? null}
+              />
+            </div>
           ))}
         </div>
       </section>

@@ -42,6 +42,12 @@ export default function Downloads() {
     } catch {}
   }, [])
 
+  const handleRenumber = useCallback(async (id) => {
+    try {
+      await api.renumberPlaylist(id)
+    } catch {}
+  }, [])
+
   useEffect(() => {
     let dead = false
 
@@ -55,7 +61,7 @@ export default function Downloads() {
         setLoading(false)
         // Only schedule next poll while something is still active/queued
         const hasActive = items.some(d =>
-          d.status === 'downloading' || d.status === 'fetching' || d.status === 'queued' || d.status === 'metadata'
+          d.status === 'downloading' || d.status === 'fetching' || d.status === 'queued' || d.status === 'metadata' || d.status === 'uploading'
         )
         if (hasActive) pollRef.current = setTimeout(tick, 1500)
       } catch {
@@ -82,7 +88,7 @@ export default function Downloads() {
     }
   }, [])
 
-  const active   = downloads.filter(d => d.status === 'downloading' || d.status === 'fetching').length
+  const active   = downloads.filter(d => d.status === 'downloading' || d.status === 'fetching' || d.status === 'uploading').length
   const done     = downloads.filter(d => d.status === 'done').length
   const queued   = downloads.filter(d => d.status === 'queued').length
   const failed   = downloads.filter(d => d.status === 'error').length
@@ -121,12 +127,14 @@ export default function Downloads() {
         </div>
       ) : (
         <div className={styles.list}>
-          {downloads.map(d =>
+          {downloads.map((d, i) =>
             d.source === 'youtube'
-              ? <YouTubeCard key={d.id} d={d} onDelete={handleDelete} onRetry={handleRetry} onRetrySub={handleRetrySub} navigate={navigate} />
+              ? <YouTubeCard key={d.id} d={d} idx={i} onDelete={handleDelete} onRetry={handleRetry} onRetrySub={handleRetrySub} onRenumber={handleRenumber} navigate={navigate} />
               : d.source === 'torrent'
-              ? <TorrentCard key={d.id} d={d} onDelete={handleDelete} onRetry={handleRetry} />
-              : <DownloadCard key={d.id} d={d} onDelete={handleDelete} onRetry={handleRetry} navigate={navigate} />
+              ? <TorrentCard key={d.id} d={d} idx={i} onDelete={handleDelete} onRetry={handleRetry} />
+              : d.source === 'upload'
+              ? <UploadCard key={d.id} d={d} idx={i} onDelete={handleDelete} navigate={navigate} />
+              : <DownloadCard key={d.id} d={d} idx={i} onDelete={handleDelete} onRetry={handleRetry} navigate={navigate} />
           )}
         </div>
       )}
@@ -136,14 +144,14 @@ export default function Downloads() {
 
 // ── Direct-link download card ─────────────────────────────────────────────────
 
-function DownloadCard({ d, onDelete, onRetry, navigate }) {
+function DownloadCard({ d, idx = 0, onDelete, onRetry, navigate }) {
   const isActive = d.status === 'downloading'
   const isDone   = d.status === 'done'
   const isError  = d.status === 'error'
   const isQueued = d.status === 'queued'
 
   return (
-    <div className={`${styles.card} ${isActive ? styles.cardActive : ''}`}>
+    <div className={`${styles.card} ${isActive ? styles.cardActive : ''}`} style={{ '--i': idx }}>
       <div className={styles.cardTop}>
         <div className={styles.cardIcon}>
           {isDone   ? <DoneIcon />    :
@@ -208,7 +216,7 @@ function DownloadCard({ d, onDelete, onRetry, navigate }) {
 
 // ── YouTube download card ─────────────────────────────────────────────────────
 
-function YouTubeCard({ d, onDelete, onRetry, onRetrySub, navigate }) {
+function YouTubeCard({ d, idx = 0, onDelete, onRetry, onRetrySub, onRenumber, navigate }) {
   const isActive   = d.status === 'downloading' || d.status === 'fetching'
   const isDone     = d.status === 'done'
   const isError    = d.status === 'error'
@@ -228,7 +236,7 @@ function YouTubeCard({ d, onDelete, onRetry, onRetrySub, navigate }) {
     : null
 
   return (
-    <div className={`${styles.card} ${styles.ytCard} ${isActive ? styles.cardActive : ''}`}>
+    <div className={`${styles.card} ${styles.ytCard} ${isActive ? styles.cardActive : ''}`} style={{ '--i': idx }}>
       <div className={styles.cardTop}>
         <div className={`${styles.cardIcon} ${styles.ytIcon}`}>
           {isDone   ? <DoneIcon />    :
@@ -252,6 +260,11 @@ function YouTubeCard({ d, onDelete, onRetry, onRetrySub, navigate }) {
         {isError && (
           <button className={styles.retryBtn} onClick={() => onRetry(d.id)} title="Retry download">
             <RetryIcon />
+          </button>
+        )}
+        {isPlaylist && isDone && (
+          <button className={styles.retryBtn} onClick={() => onRenumber(d.id)} title="Add sequence numbers to filenames">
+            <RenumberIcon />
           </button>
         )}
         {isPlaylist && d.items.length > 0 && (
@@ -300,8 +313,8 @@ function YouTubeCard({ d, onDelete, onRetry, onRetrySub, navigate }) {
       {/* Expandable playlist sub-items */}
       {isPlaylist && expanded && d.items.length > 0 && (
         <div className={styles.ytItems}>
-          {d.items.map((item, idx) => (
-            <YouTubeSubItem key={item.id} item={item} index={idx} parentId={d.id} onRetrySub={onRetrySub} navigate={navigate} />
+          {d.items.map((item, i) => (
+            <YouTubeSubItem key={item.id} item={item} index={i} parentId={d.id} onRetrySub={onRetrySub} navigate={navigate} />
           ))}
         </div>
       )}
@@ -315,7 +328,7 @@ function YouTubeSubItem({ item, index, parentId, onRetrySub, navigate }) {
   const isError  = item.status === 'error'
 
   return (
-    <div className={`${styles.ytItem} ${isActive ? styles.ytItemActive : ''}`}>
+    <div className={`${styles.ytItem} ${isActive ? styles.ytItemActive : ''}`} style={{ '--i': Math.min(index, 30) }}>
       <div className={styles.ytItemNum}>{index + 1}</div>
       <div className={styles.ytItemBody}>
         <div className={styles.ytItemTitle}>{item.title}</div>
@@ -358,9 +371,71 @@ function YouTubeSubItem({ item, index, parentId, onRetrySub, navigate }) {
   )
 }
 
+// ── Upload card ───────────────────────────────────────────────────────────────
+
+function UploadCard({ d, idx = 0, onDelete, navigate }) {
+  const isActive = d.status === 'uploading'
+  const isDone   = d.status === 'done'
+  const isError  = d.status === 'error'
+  const isQueued = d.status === 'queued'
+
+  return (
+    <div className={`${styles.card} ${styles.upCard} ${isActive ? styles.cardActive : ''}`} style={{ '--i': idx }}>
+      <div className={styles.cardTop}>
+        <div className={`${styles.cardIcon} ${styles.upIcon}`}>
+          {isDone   ? <DoneIcon />    :
+           isError  ? <ErrorIcon />   :
+           isActive ? <SpinnerIcon /> :
+                      <UploadFileIcon />}
+        </div>
+        <div className={styles.cardInfo}>
+          <span className={styles.filename}>{d.filename || d.title}</span>
+          <span className={styles.url}>Local upload</span>
+        </div>
+        <span className={`${styles.badge} ${styles['badge_' + d.status]}`}>{d.status}</span>
+        {isDone && d.video_id && (
+          <button className={styles.playBtn} onClick={() => navigate(`/watch/${d.video_id}`)} title="Play video">
+            <PlayIcon />
+          </button>
+        )}
+        <button
+          className={`${styles.deleteBtn} ${isActive ? styles.deleteBtnCancel : ''}`}
+          onClick={() => onDelete(d.id)}
+          title="Remove"
+        >
+          <TrashIcon />
+        </button>
+      </div>
+
+      {(isActive || isDone || d.progress > 0) && (
+        <div className={styles.progressWrap}>
+          <div className={styles.progressTrack}>
+            <div
+              className={`${styles.progressFill} ${isDone ? styles.progressDone : ''}`}
+              style={{ width: `${d.progress}%` }}
+            />
+          </div>
+          <span className={styles.percent}>{d.progress}%</span>
+        </div>
+      )}
+
+      <div className={styles.cardMeta}>
+        {isActive && d.speed_bps > 0 && <MetaChip accent>{fmtBytes(d.speed_bps)}/s</MetaChip>}
+        {(isActive || isDone) && d.size_total > 0 && (
+          <MetaChip>{isActive ? `${fmtBytes(d.size_done)} / ` : ''}{fmtBytes(d.size_total)}</MetaChip>
+        )}
+        {isDone && d.completed_at && <MetaChip>Uploaded {fmtRelative(d.completed_at)}</MetaChip>}
+        {isQueued && <MetaChip>Waiting…</MetaChip>}
+        {isError && <span className={styles.errMsg}>{d.error}</span>}
+        <MetaChip muted>Added {fmtRelative(d.added_at)}</MetaChip>
+      </div>
+    </div>
+  )
+}
+
 // ── Torrent download card ─────────────────────────────────────────────────────
 
-function TorrentCard({ d, onDelete, onRetry }) {
+function TorrentCard({ d, idx = 0, onDelete, onRetry }) {
   const isActive   = d.status === 'downloading' || d.status === 'metadata'
   const isDone     = d.status === 'done'
   const isError    = d.status === 'error'
@@ -369,7 +444,7 @@ function TorrentCard({ d, onDelete, onRetry }) {
   useEffect(() => { if (isActive) setExpanded(true) }, [isActive])
 
   return (
-    <div className={`${styles.card} ${styles.trCard} ${isActive ? styles.trCardActive : ''}`}>
+    <div className={`${styles.card} ${styles.trCard} ${isActive ? styles.trCardActive : ''}`} style={{ '--i': idx }}>
       <div className={styles.cardTop}>
         <div className={`${styles.cardIcon} ${styles.trIcon}`}>
           {isDone    ? <DoneIcon />    :
@@ -565,6 +640,28 @@ function RetryIcon({ size = 14 }) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="1 4 1 10 7 10"/>
       <path d="M3.51 15a9 9 0 1 0 .49-4.95"/>
+    </svg>
+  )
+}
+
+function UploadFileIcon({ size = 18 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="17 8 12 3 7 8"/>
+      <line x1="12" y1="3" x2="12" y2="15"/>
+    </svg>
+  )
+}
+
+function RenumberIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="10" y1="6" x2="21" y2="6"/>
+      <line x1="10" y1="12" x2="21" y2="12"/>
+      <line x1="10" y1="18" x2="21" y2="18"/>
+      <polyline points="3 6 4 5 4 9"/>
+      <path d="M3 14h2a1 1 0 0 1 0 2H3l2 3H3"/>
     </svg>
   )
 }

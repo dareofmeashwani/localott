@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -25,6 +26,7 @@ import transcode
 import watcher
 import yt_downloader
 import torrent_downloader
+import uploader
 
 
 def _active_paths() -> list[str]:
@@ -750,7 +752,7 @@ def add_torrent_download(body: TorrentBody):
 
 @app.get("/api/downloads")
 def list_downloads():
-    combined = downloader.get_all() + yt_downloader.get_all() + torrent_downloader.get_all()
+    combined = downloader.get_all() + yt_downloader.get_all() + torrent_downloader.get_all() + uploader.get_all()
     combined.sort(key=lambda d: d.get("added_at", ""), reverse=True)
     return {"downloads": combined}
 
@@ -762,6 +764,8 @@ def delete_download(item_id: str):
     if yt_downloader.remove(item_id):
         return {"ok": True}
     if torrent_downloader.remove(item_id):
+        return {"ok": True}
+    if uploader.remove(item_id):
         return {"ok": True}
     raise HTTPException(404, "Download not found")
 
@@ -782,6 +786,60 @@ def retry_sub_download(item_id: str, sub_id: str):
     if yt_downloader.retry_sub(item_id, sub_id):
         return {"ok": True}
     raise HTTPException(404, "Sub-item not found or not in error state")
+
+
+@app.post("/api/downloads/{item_id}/renumber")
+def renumber_playlist_download(item_id: str):
+    result = yt_downloader.renumber_playlist(item_id)
+    if "error" in result:
+        raise HTTPException(404, result["error"])
+    return result
+
+
+# ── file uploads ──────────────────────────────────────────────────────────────
+
+class PrepareUploadFile(BaseModel):
+    name: str
+    size: int
+
+class PrepareUploadBody(BaseModel):
+    files: list[PrepareUploadFile]
+
+@app.post("/api/uploads/prepare")
+def prepare_uploads(body: PrepareUploadBody):
+    items = [uploader.prepare(f.name, f.size) for f in body.files]
+    return {"items": items}
+
+
+@app.post("/api/uploads/{upload_id}")
+async def handle_upload(upload_id: str, request: Request):
+    item = uploader.start(upload_id)
+    if not item:
+        raise HTTPException(404, "Upload entry not found")
+
+    _DOWNLOADS_DIR = uploader._DOWNLOADS_DIR
+    _DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
+    dest      = uploader.safe_dest(_DOWNLOADS_DIR, item["filename"])
+    total     = item["size_total"]
+    received  = 0
+    start_t   = time.monotonic()
+
+    try:
+        with open(dest, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+                received += len(chunk)
+                elapsed  = max(time.monotonic() - start_t, 0.001)
+                speed    = int(received / elapsed)
+                uploader.update_progress(upload_id, received, total, speed)
+
+        uploader.finish(upload_id, str(dest))
+        return {"ok": True, "filename": dest.name}
+    except Exception as e:
+        uploader.fail(upload_id, str(e))
+        dest.unlink(missing_ok=True)
+        raise HTTPException(500, str(e))
 
 
 # ── static frontend (bundled SPA) ───────────────────────────────────────────────

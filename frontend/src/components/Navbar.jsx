@@ -31,6 +31,12 @@ export default function Navbar({ onSettings, onProfiles }) {
   const [trUrl, setTrUrl]               = useState('')
   const [trSubmitting, setTrSubmitting] = useState(false)
   const [trError, setTrError]           = useState('')
+  // Upload dialog
+  const [upDialogOpen, setUpDialogOpen] = useState(false)
+  const [upFiles, setUpFiles]           = useState([])
+  const [upSubmitting, setUpSubmitting] = useState(false)
+  const [upError, setUpError]           = useState('')
+  const upInputRef = useRef(null)
   const dlMenuRef = useRef(null)
 
   const navigate  = useNavigate()
@@ -130,6 +136,26 @@ export default function Navbar({ onSettings, onProfiles }) {
     } finally { setTrSubmitting(false) }
   }, [trUrl, navigate])
 
+  const handleUpload = useCallback(async () => {
+    if (!upFiles.length) { setUpError('Please select at least one video'); return }
+    setUpSubmitting(true); setUpError('')
+    try {
+      const { items } = await api.prepareUploads(
+        upFiles.map(f => ({ name: f.name, size: f.size }))
+      )
+      setUpDialogOpen(false); setUpFiles([])
+      navigate('/downloads')
+      // Upload sequentially in background — fetch continues after navigation
+      ;(async () => {
+        for (let i = 0; i < items.length; i++) {
+          try { await api.uploadFile(items[i].id, upFiles[i]) } catch {}
+        }
+      })()
+    } catch (e) {
+      setUpError(e.message || 'Failed to start upload')
+    } finally { setUpSubmitting(false) }
+  }, [upFiles, navigate])
+
   const isActive = (path) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path)
 
@@ -177,17 +203,20 @@ export default function Navbar({ onSettings, onProfiles }) {
             </button>
             {dlMenuOpen && (
               <div className={styles.dlMenu}>
-                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); navigate('/downloads') }}>
+                <button className={styles.dlMenuItem} style={{'--i':0}} onClick={() => { setDlMenuOpen(false); navigate('/downloads') }}>
                   <QueueIcon /> Status
                 </button>
-                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setYtDialogOpen(true) }}>
+                <button className={styles.dlMenuItem} style={{'--i':1}} onClick={() => { setDlMenuOpen(false); setYtDialogOpen(true) }}>
                   <YouTubeIcon /> YouTube
                 </button>
-                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setTrDialogOpen(true) }}>
+                <button className={styles.dlMenuItem} style={{'--i':2}} onClick={() => { setDlMenuOpen(false); setTrDialogOpen(true) }}>
                   <TorrentIcon /> Torrent
                 </button>
-                <button className={styles.dlMenuItem} onClick={() => { setDlMenuOpen(false); setDlDialogOpen(true) }}>
+                <button className={styles.dlMenuItem} style={{'--i':3}} onClick={() => { setDlMenuOpen(false); setDlDialogOpen(true) }}>
                   <LinkIcon /> Direct link
+                </button>
+                <button className={styles.dlMenuItem} style={{'--i':4}} onClick={() => { setDlMenuOpen(false); setUpDialogOpen(true) }}>
+                  <UploadIcon /> Upload video
                 </button>
               </div>
             )}
@@ -363,6 +392,76 @@ export default function Navbar({ onSettings, onProfiles }) {
           </div>
         </div>
       )}
+
+      {/* ── Upload dialog ─────────────────────────────────────────────── */}
+      {upDialogOpen && (
+        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && (setUpDialogOpen(false), setUpFiles([]), setUpError(''))}>
+          <div className={styles.dlDialog}>
+            <div className={styles.dlDialogHead}>
+              <UploadIcon size={18} />
+              <span>Upload videos</span>
+              <button className={styles.dlPanelClose} onClick={() => { setUpDialogOpen(false); setUpFiles([]); setUpError('') }}><CloseIcon /></button>
+            </div>
+            <div className={styles.dlDialogBody}>
+              <div
+                className={styles.upDropzone}
+                onClick={() => upInputRef.current?.click()}
+                onDragOver={e => { e.preventDefault(); e.currentTarget.classList.add(styles.upDropzoneOver) }}
+                onDragLeave={e => e.currentTarget.classList.remove(styles.upDropzoneOver)}
+                onDrop={e => {
+                  e.preventDefault()
+                  e.currentTarget.classList.remove(styles.upDropzoneOver)
+                  const dropped = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('video/'))
+                  if (dropped.length) setUpFiles(prev => [...prev, ...dropped])
+                }}
+              >
+                <UploadIcon size={28} />
+                <span>Click or drag &amp; drop video files here</span>
+                <span className={styles.upDropzoneHint}>MP4, MKV, AVI, MOV, WebM…</span>
+              </div>
+              <input
+                ref={upInputRef}
+                type="file"
+                accept="video/*"
+                multiple
+                style={{ display: 'none' }}
+                onChange={e => {
+                  const picked = Array.from(e.target.files || [])
+                  if (picked.length) setUpFiles(prev => [...prev, ...picked])
+                  e.target.value = ''
+                }}
+              />
+              {upFiles.length > 0 && (
+                <ul className={styles.upFileList}>
+                  {upFiles.map((f, i) => (
+                    <li key={i} className={styles.upFileItem}>
+                      <span className={styles.upFileName}>{f.name}</span>
+                      <span className={styles.upFileSize}>{fmtBytes(f.size)}</span>
+                      <button
+                        className={styles.upFileRemove}
+                        onClick={() => setUpFiles(prev => prev.filter((_, j) => j !== i))}
+                        title="Remove"
+                      >×</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {upError && <p className={styles.dlErrMsg}>{upError}</p>}
+              {upFiles.length > 0 && (
+                <p className={styles.dlHint}>
+                  {upFiles.length} file{upFiles.length !== 1 ? 's' : ''} selected · uploaded sequentially to your library.
+                </p>
+              )}
+            </div>
+            <div className={styles.dlDialogFoot}>
+              <button className={styles.dlCancelBtn} onClick={() => { setUpDialogOpen(false); setUpFiles([]); setUpError('') }}>Cancel</button>
+              <button className={styles.dlStartBtn} onClick={handleUpload} disabled={upSubmitting || !upFiles.length}>
+                {upSubmitting ? 'Starting…' : `Upload${upFiles.length > 1 ? ` ${upFiles.length} files` : ''}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }
@@ -417,10 +516,9 @@ function CloseIcon() {
 }
 function DownloadIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-      <polyline points="7 10 12 15 17 10"/>
-      <line x1="12" y1="15" x2="12" y2="3"/>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="5" x2="12" y2="19"/>
+      <line x1="5" y1="12" x2="19" y2="12"/>
     </svg>
   )
 }
@@ -457,6 +555,15 @@ function TorrentIcon({ size = 16 }) {
       <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/>
       <path d="M8 12l4-4 4 4"/>
       <path d="M12 8v8"/>
+    </svg>
+  )
+}
+function UploadIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="17 8 12 3 7 8"/>
+      <line x1="12" y1="3" x2="12" y2="15"/>
     </svg>
   )
 }

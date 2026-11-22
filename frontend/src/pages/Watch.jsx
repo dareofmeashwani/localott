@@ -383,6 +383,7 @@ export default function Watch() {
             src={src}
             autoPlay={!resumePos}
             playsInline
+            googleCast={{ receiverApplicationId: 'CC1AD845' }}
             onProviderChange={onProviderChange}
           >
             <MediaProvider>

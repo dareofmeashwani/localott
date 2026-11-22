@@ -255,7 +255,7 @@ def _download(item: dict):
             if not item.get("items"):
                 entries = [e for e in (info.get("entries") or []) if e]
                 item["total_count"] = len(entries)
-                item["items"] = [_make_sub(e) for e in entries]
+                item["items"] = [_make_sub(e, i + 1) for i, e in enumerate(entries)]
 
             item["status"] = "downloading"
 
@@ -324,7 +324,7 @@ def _download(item: dict):
         _save()
 
 
-def _make_sub(entry: dict) -> dict:
+def _make_sub(entry: dict, seq: int) -> dict:
     vid_id = entry.get("id") or ""
     url = (
         entry.get("url")
@@ -335,6 +335,7 @@ def _make_sub(entry: dict) -> dict:
         "id":          "yt_" + str(uuid.uuid4())[:8],
         "title":       entry.get("title") or vid_id or "Untitled",
         "url":         url,
+        "seq":         seq,
         "status":      "queued",
         "progress":    0,
         "filename":    None,
@@ -416,7 +417,7 @@ def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path = _DOWNLOADS
     ydl_opts: dict = {
         "format":              "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
         "merge_output_format": "mp4",
-        "outtmpl":             str(dest_dir / "%(title)s.%(ext)s"),
+        "outtmpl":             str(dest_dir / (_seq_prefix(sub) + "%(title)s.%(ext)s")),
         "noplaylist":          True,
         "nocheckcertificate":  True,
         "retries":             3,
@@ -477,6 +478,73 @@ def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path = _DOWNLOADS
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
+
+def _seq_prefix(sub: dict) -> str:
+    seq = sub.get("seq")
+    return f"{seq:03d}_" if seq is not None else ""
+
+
+def renumber_playlist(item_id: str) -> dict:
+    """Rename already-downloaded playlist files to prepend sequence numbers.
+
+    Returns {"renamed": N, "skipped": N, "errors": [...]}
+    """
+    with _lock:
+        item = next((i for i in _queue if i["id"] == item_id), None)
+
+    if not item:
+        return {"error": "not found"}
+    if item.get("type") != "playlist":
+        return {"error": "not a playlist"}
+
+    playlist_dir = _DOWNLOADS_DIR / _safe_name(item["title"])
+    renamed, skipped, errors = 0, 0, []
+
+    for idx, sub in enumerate(item.get("items", []), start=1):
+        if sub.get("status") != "done" or not sub.get("filename"):
+            skipped += 1
+            continue
+
+        seq = sub.get("seq") or idx
+        prefix = f"{seq:03d}_"
+        old_name = sub["filename"]
+
+        if old_name.startswith(prefix):
+            skipped += 1
+            continue
+
+        old_path = playlist_dir / old_name
+        new_name = prefix + old_name
+        new_path = playlist_dir / new_name
+
+        if not old_path.exists():
+            errors.append(f"{old_name}: file not found")
+            skipped += 1
+            continue
+
+        if new_path.exists():
+            errors.append(f"{old_name}: target {new_name} already exists")
+            skipped += 1
+            continue
+
+        try:
+            old_path.rename(new_path)
+            scanner.remove_video_by_path(str(old_path))
+            scanner.add_video_file(str(new_path), str(playlist_dir))
+
+            new_vid_id = hashlib.md5(str(new_path).encode()).hexdigest()
+            with _lock:
+                sub["filename"] = new_name
+                sub["video_id"] = new_vid_id
+                sub["seq"] = seq
+            renamed += 1
+        except Exception as e:
+            errors.append(f"{old_name}: {e}")
+
+    if renamed:
+        _save()
+
+    return {"renamed": renamed, "skipped": skipped, "errors": errors}
 
 def _sync_parent(parent: dict):
     items = parent.get("items") or []
