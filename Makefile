@@ -2,7 +2,7 @@
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
-setup: setup-backend setup-frontend setup-aria2
+setup: setup-backend setup-frontend #setup-aria2
 	@echo "\nSetup complete. Run: make start"
 
 setup-backend:
@@ -57,6 +57,9 @@ frontend:
 
 PY := backend/.venv/bin/python
 
+# Optional port override: make binary PORT=8080  (default: 9001)
+PORT ?= 9001
+
 # Build a single self-contained executable (frontend + backend + ffmpeg/aria2c)
 # for the host platform. Output: dist/localott
 binary:
@@ -68,9 +71,11 @@ binary:
 	python3 packaging/make_icons.py
 	@echo "== 4/5 fetching native binaries (ffmpeg/ffprobe/aria2c) =="
 	$(PY) packaging/fetch_binaries.py
-	@echo "== 5/5 running PyInstaller =="
+	@echo "== 5/5 running PyInstaller (port=$(PORT)) =="
+	@printf 'PORT = $(PORT)\n' > backend/_build_defaults.py
 	$(PY) -m PyInstaller --noconfirm --clean --distpath dist packaging/localott.spec
-	@echo "\nDone -> dist/localott"
+	@rm -f backend/_build_defaults.py
+	@echo "\nDone -> dist/localott  (default port: $(PORT))"
 
 # ── Misc ──────────────────────────────────────────────────────────────────────
 

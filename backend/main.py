@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import time
 import threading
 from contextlib import asynccontextmanager
@@ -322,6 +323,58 @@ def browse_library(path: str = ""):
     )
     return {"path": str(root), "parent": parent, "library_root": library_root,
             "entries": folder_entries + video_entries}
+
+
+@app.delete("/api/browse")
+def delete_fs_entry(path: str = Query(..., min_length=1)):
+    """Delete a file or folder from within the registered library paths.
+
+    Scoped to the library: the target must live *inside* a configured path
+    (a configured root path itself cannot be deleted here — that's a settings op).
+    """
+    configured     = _active_paths()
+    configured_set = set(configured)
+
+    target = Path(path)
+    if not target.exists():
+        raise HTTPException(404, "Path not found")
+
+    # Resolve to defeat '..' / symlink escapes, then confirm it sits inside
+    # (strictly below) a configured library root.
+    try:
+        resolved = target.resolve()
+    except OSError:
+        raise HTTPException(400, "Invalid path")
+
+    if str(resolved) in configured_set:
+        raise HTTPException(403, "Cannot delete a configured library root")
+
+    inside = False
+    for r in configured_set:
+        try:
+            resolved.relative_to(Path(r).resolve())
+            inside = True
+            break
+        except (ValueError, OSError):
+            continue
+    if not inside:
+        raise HTTPException(403, "Path is outside registered library paths")
+
+    is_dir = resolved.is_dir()
+    try:
+        if is_dir:
+            removed = scanner.remove_videos_under(str(resolved))
+            shutil.rmtree(resolved)
+        else:
+            removed = 1 if scanner.remove_video_by_path(str(resolved)) else 0
+            resolved.unlink()
+    except OSError as exc:
+        raise HTTPException(500, f"Delete failed: {exc}")
+
+    metadata.save(scanner.get_db(), _active_paths())
+
+    return {"ok": True, "deleted": str(resolved),
+            "type": "folder" if is_dir else "file", "videos_removed": removed}
 
 
 # ── videos ────────────────────────────────────────────────────────────────────

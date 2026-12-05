@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useProfile } from '../context/ProfileContext'
 import { useWatchlist } from '../context/WatchlistContext'
+import ConfirmDialog from '../components/ConfirmDialog'
 import styles from './Browse.module.css'
 
 function fmtDur(s) {
@@ -20,19 +21,56 @@ export default function Browse() {
   const [error, setError] = useState(null)
   const { profile } = useProfile()
   const { ids: wlIds, toggle: wlToggle, addAll: wlAddAll } = useWatchlist()
+  const [confirmTarget, setConfirmTarget] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState(null)
 
-  useEffect(() => {
+  const load = () => {
     setLoading(true)
     setError(null)
     api.browseLibrary(path)
       .then(res => { setData(res); setLoading(false) })
       .catch(e => { setError(e.message); setLoading(false) })
-  }, [path])
+  }
+
+  useEffect(() => { load() }, [path])
 
   const goTo = (newPath) => {
     setSearchParams(newPath ? { path: newPath } : {})
     window.scrollTo(0, 0)
   }
+
+  const requestDelete = (entry) => {
+    setDeleteError(null)
+    setConfirmTarget(entry)
+  }
+
+  const cancelDelete = () => {
+    if (deleting) return
+    setConfirmTarget(null)
+    setDeleteError(null)
+  }
+
+  const confirmDelete = async () => {
+    if (!confirmTarget) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await api.deleteFsEntry(confirmTarget.path)
+      setConfirmTarget(null)
+      load()
+    } catch (e) {
+      setDeleteError(e.message)
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const confirmMessage = confirmTarget && (
+    confirmTarget.type === 'folder'
+      ? `This will permanently delete the folder "${confirmTarget.name}" and everything inside it from disk. This cannot be undone.`
+      : `This will permanently delete "${confirmTarget.title || confirmTarget.name || confirmTarget.filename}" from disk. This cannot be undone.`
+  )
 
   const isRoot  = !path
   const folders = data?.entries.filter(e => e.type === 'folder') || []
@@ -115,6 +153,16 @@ export default function Browse() {
                   <FolderIcon name={f.name} />
                   <span className={styles.rowName}>{f.is_root ? f.path : f.name}</span>
                   {profile && f.has_videos && <FolderWlBtn path={f.path} addAll={wlAddAll} />}
+                  {!f.is_root && (
+                    <button
+                      className={styles.deleteBtn}
+                      onClick={e => { e.stopPropagation(); requestDelete(f) }}
+                      disabled={confirmTarget?.path === f.path}
+                      title="Delete folder"
+                    >
+                      <TrashIcon />
+                    </button>
+                  )}
                   <ChevronIcon />
                 </div>
               ))}
@@ -148,6 +196,14 @@ export default function Browse() {
                         <BookmarkSvg filled={wlIds.has(v.id)} />
                       </button>
                     )}
+                    <button
+                      className={styles.deleteBtn}
+                      onClick={e => { e.preventDefault(); e.stopPropagation(); requestDelete(v) }}
+                      disabled={confirmTarget?.path === v.path}
+                      title="Delete video"
+                    >
+                      <TrashIcon />
+                    </button>
                   </div>
                   <PlayArrow />
                 </Link>
@@ -156,6 +212,16 @@ export default function Browse() {
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!confirmTarget}
+        title={confirmTarget?.type === 'folder' ? 'Delete folder?' : 'Delete video?'}
+        message={deleteError ? `Delete failed: ${deleteError}` : confirmMessage}
+        confirmLabel="Delete"
+        busy={deleting}
+        onConfirm={confirmDelete}
+        onCancel={cancelDelete}
+      />
     </main>
   )
 }
@@ -291,6 +357,17 @@ function BookmarkSvg({ filled }) {
       fill={filled ? 'currentColor' : 'none'}
       stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
       <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+    </svg>
+  )
+}
+
+function TrashIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3 6 5 6 21 6"/>
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+      <line x1="10" y1="11" x2="10" y2="17"/>
+      <line x1="14" y1="11" x2="14" y2="17"/>
     </svg>
   )
 }

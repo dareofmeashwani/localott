@@ -44,6 +44,7 @@ export const api = {
   getScanStatus: () => get('/api/scan-status'),
   browseFs:      (path = '') => get('/api/fs/browse?' + new URLSearchParams(path ? { path } : {})),
   browseLibrary: (path = '') => get('/api/browse?' + new URLSearchParams(path ? { path } : {})),
+  deleteFsEntry: (path) => del('/api/browse?' + new URLSearchParams({ path })),
   getYtCookies:  () => get('/api/settings/yt-cookies'),
   saveYtCookies: (data) => post('/api/settings/yt-cookies', data),
 

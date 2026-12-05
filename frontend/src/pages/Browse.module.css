@@ -458,3 +458,30 @@
 }
 /* Playlist "Save all" is always visible */
 .playlistRow .wlRowBtn { opacity: 1; }
+
+.deleteBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  color: var(--text3);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  opacity: 0;
+}
+.folderRow:hover .deleteBtn,
+.videoRow:hover .deleteBtn { opacity: 1; }
+.deleteBtn:hover {
+  background: rgba(239,68,68,0.12);
+  border-color: rgba(239,68,68,0.3);
+  color: #f87171;
+}
+.deleteBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

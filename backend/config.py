@@ -19,5 +19,10 @@ if not VIDEO_PATHS:
     ]
     VIDEO_PATHS = [str(p) for p in default_candidates if p.exists()]
 
-PORT = int(os.getenv("PORT", "9001"))
+try:
+    from _build_defaults import PORT as _DEFAULT_PORT  # baked in by `make binary PORT=...`
+except ImportError:
+    _DEFAULT_PORT = 9001
+
+PORT = int(os.getenv("PORT", str(_DEFAULT_PORT)))
 HOST = os.getenv("HOST", "0.0.0.0")

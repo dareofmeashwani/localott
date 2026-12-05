@@ -44,6 +44,7 @@ backend/profiles.json
 
 # ── Packaging ─────────────────────────────────────────────────────────────────
 backend/vendor/
+backend/_build_defaults.py
 
 # ── OS / Editor ───────────────────────────────────────────────────────────────
 .DS_Store

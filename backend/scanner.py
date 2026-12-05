@@ -197,6 +197,17 @@ def remove_video_by_path(file_path: str) -> bool:
     return False
 
 
+def remove_videos_under(folder_path: str) -> int:
+    """Remove all videos located within a folder (recursively). Returns count removed."""
+    import os
+    prefix = str(folder_path).rstrip(os.sep) + os.sep
+    with _lock:
+        ids = [vid for vid, v in _db.items() if v.get("path", "").startswith(prefix)]
+        for vid in ids:
+            del _db[vid]
+    return len(ids)
+
+
 def get_db() -> dict[str, dict]:
     """Return a reference to the current db (read-only use only from outside)."""
     return _db
