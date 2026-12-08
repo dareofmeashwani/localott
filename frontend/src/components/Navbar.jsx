@@ -184,6 +184,11 @@ export default function Navbar({ onSettings, onProfiles }) {
 
         {/* Right */}
         <div className={styles.right}>
+          {/* Mobile-only search trigger (center bar is hidden on small screens) */}
+          <button className={`${styles.iconBtn} ${styles.mobileSearchBtn}`} onClick={openSearch} title="Search" aria-label="Search">
+            <SearchIcon />
+          </button>
+
           {profile && (
             <button className={styles.profilePill} onClick={onProfiles} title="Switch profile">
               <span className={styles.pillAvatar} style={{ background: profile.color }}>{profile.avatar}</span>

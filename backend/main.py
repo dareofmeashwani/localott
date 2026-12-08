@@ -365,11 +365,11 @@ def browse_library(path: str = ""):
 
     folder_entries = sorted(
         [e for e in entries if e["type"] == "folder"],
-        key=lambda e: e.get("mtime", 0), reverse=True,
+        key=lambda e: e.get("name", "").lower(),
     )
     video_entries = sorted(
         [e for e in entries if e["type"] == "video"],
-        key=lambda e: e.get("mtime", 0), reverse=True,
+        key=lambda e: (e.get("title") or e.get("filename") or e.get("name") or "").lower(),
     )
     return {"path": str(root), "parent": parent, "library_root": library_root,
             "entries": folder_entries + video_entries}
@@ -449,8 +449,7 @@ def list_playlists():
             if entry["type"] == "playlist":
                 result.append(entry)
     result.sort(
-        key=lambda p: max((v.get("mtime", 0) for v in p.get("videos", [])), default=0),
-        reverse=True,
+        key=lambda p: p.get("title", p.get("name", "")).lower(),
     )
     return {"playlists": result}
 

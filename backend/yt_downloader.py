@@ -426,7 +426,7 @@ def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path | None = Non
     ydl_opts: dict = {
         "format":              "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
         "merge_output_format": "mp4",
-        "outtmpl":             str(dest_dir / (_seq_prefix(sub) + "%(title)s.%(ext)s")),
+        "outtmpl":             str(dest_dir / (_seq_prefix(sub, parent.get("total_count", 1)) + "%(title)s.%(ext)s")),
         "noplaylist":          True,
         "nocheckcertificate":  True,
         "retries":             3,
@@ -488,9 +488,12 @@ def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path | None = Non
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-def _seq_prefix(sub: dict) -> str:
+def _seq_prefix(sub: dict, total: int = 1) -> str:
     seq = sub.get("seq")
-    return f"{seq:03d}_" if seq is not None else ""
+    if seq is None:
+        return ""
+    width = max(len(str(total)), 1)
+    return f"{seq:0{width}d}_"
 
 
 def renumber_playlist(item_id: str) -> dict:
@@ -508,6 +511,7 @@ def renumber_playlist(item_id: str) -> dict:
 
     playlist_dir = _downloads_dir() / _safe_name(item["title"])
     renamed, skipped, errors = 0, 0, []
+    total = len(item.get("items", []))
 
     for idx, sub in enumerate(item.get("items", []), start=1):
         if sub.get("status") != "done" or not sub.get("filename"):
@@ -515,7 +519,7 @@ def renumber_playlist(item_id: str) -> dict:
             continue
 
         seq = sub.get("seq") or idx
-        prefix = f"{seq:03d}_"
+        prefix = _seq_prefix({"seq": seq}, total)
         old_name = sub["filename"]
 
         if old_name.startswith(prefix):
