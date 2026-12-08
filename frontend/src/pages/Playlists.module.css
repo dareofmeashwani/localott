@@ -216,6 +216,37 @@
 .uCard:hover .uTitle { color: #fff; }
 .uSub { font-size: 0.72rem; color: var(--accent2); font-weight: 500; }
 
+/* Watchlist bookmark button — mirrors PlaylistCard.module.css */
+.uWlBtn {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(0,0,0,0.65);
+  backdrop-filter: blur(4px);
+  border: 1px solid rgba(255,255,255,0.12);
+  color: rgba(255,255,255,0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, color 0.15s, transform 0.12s;
+  z-index: 5;
+  padding: 0;
+  cursor: pointer;
+}
+.uCard:hover .uWlBtn { opacity: 1; }
+.uWlBtn:hover { background: rgba(0,0,0,0.88); color: #fff; transform: scale(1.1); }
+.uWlBtnActive {
+  opacity: 1 !important;
+  color: #a78bfa !important;
+  background: rgba(139,92,246,0.18) !important;
+  border-color: rgba(139,92,246,0.35) !important;
+}
+.uWlBtnActive:hover { background: rgba(139,92,246,0.3) !important; }
+
 /* ⋮ menu button */
 .uMenuWrap { position: absolute; top: 8px; right: 8px; z-index: 10; }
 .uMenuBtn {
@@ -434,9 +465,34 @@
   background: var(--bg2);
   border: 1px solid var(--glass-border);
   border-radius: 10px;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.15s, background 0.15s, opacity 0.15s;
+  cursor: default;
 }
 .videoRow:hover { border-color: rgba(139,92,246,0.3); background: rgba(139,92,246,0.04); }
+
+/* Drag states */
+.vrDragging {
+  opacity: 0.35;
+  border-color: rgba(139,92,246,0.5) !important;
+}
+.vrDragOver {
+  border-top: 2px solid var(--accent2) !important;
+  background: rgba(139,92,246,0.08) !important;
+}
+
+.vrDragHandle {
+  color: var(--text3);
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  padding: 0 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.vrDragHandle:active { cursor: grabbing; }
+.videoRow:hover .vrDragHandle { opacity: 1; }
+.videoRow:hover .vrDragHandle:hover { color: var(--text2); }
 
 .vrIndex {
   font-size: 0.72rem; color: var(--text3); font-weight: 600;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
+import { useWatchlist } from '../context/WatchlistContext'
 import PlaylistCard from '../components/PlaylistCard'
 import ConfirmDialog from '../components/ConfirmDialog'
 import VideoPickerModal from '../components/VideoPickerModal'
@@ -224,6 +225,18 @@ function UserPlaylistCard({ playlist, onClick, onDelete }) {
   const menuRef                           = useRef(null)
   const [imgFailed, setImgFailed]         = useState(false)
 
+  const { ids, toggle, addAll } = useWatchlist()
+  const allSaved = playlist.videos?.length > 0 && playlist.videos.every(v => ids.has(v.id))
+
+  const toggleSave = (e) => {
+    e.stopPropagation()
+    if (allSaved) {
+      playlist.videos.forEach(v => toggle(v.id))
+    } else {
+      addAll((playlist.videos || []).map(v => v.id))
+    }
+  }
+
   useEffect(() => {
     if (!menuOpen) return
     const h = (e) => { if (!menuRef.current?.contains(e.target)) setMenuOpen(false) }
@@ -264,6 +277,15 @@ function UserPlaylistCard({ playlist, onClick, onDelete }) {
           </div>
           <span className={styles.uBadge}>{playlist.video_count} video{playlist.video_count !== 1 ? 's' : ''}</span>
           <span className={styles.uTag}>Custom</span>
+          {playlist.videos?.length > 0 && (
+            <button
+              className={`${styles.uWlBtn} ${allSaved ? styles.uWlBtnActive : ''}`}
+              onClick={toggleSave}
+              title={allSaved ? 'Remove all from Watchlist' : 'Save all to Watchlist'}
+            >
+              <BookmarkIcon filled={allSaved} />
+            </button>
+          )}
         </div>
         <div className={styles.uInfo}>
           <p className={styles.uTitle}>{playlist.title}</p>
@@ -318,6 +340,10 @@ function PlaylistEditor({ playlist, onBack, onUpdate, onDelete }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting]           = useState(false)
   const titleInputRef                     = useRef(null)
+
+  // Drag-and-drop state
+  const [dragIdx, setDragIdx]       = useState(null)
+  const [dragOverIdx, setDragOverIdx] = useState(null)
 
   useEffect(() => {
     if (editingTitle) titleInputRef.current?.select()
@@ -383,6 +409,41 @@ function PlaylistEditor({ playlist, onBack, onUpdate, onDelete }) {
     } catch (e) { console.error(e) }
     finally { setDeleting(false) }
   }
+
+  // ── Drag handlers ────────────────────────────────────────────────────────────
+  const handleDragStart = (idx) => {
+    setDragIdx(idx)
+  }
+
+  const handleDragOver = (e, idx) => {
+    e.preventDefault()
+    if (idx !== dragIdx) setDragOverIdx(idx)
+  }
+
+  const handleDrop = async (idx) => {
+    if (dragIdx === null || dragIdx === idx) {
+      setDragIdx(null)
+      setDragOverIdx(null)
+      return
+    }
+    const next = [...videos]
+    const [moved] = next.splice(dragIdx, 1)
+    next.splice(idx, 0, moved)
+    setVideos(next)
+    setDragIdx(null)
+    setDragOverIdx(null)
+    try {
+      const updated = await api.reorderUserPlaylist(playlist.id, next.map(v => v.id))
+      onUpdate(updated)
+    } catch (e) { console.error(e) }
+  }
+
+  const handleDragEnd = () => {
+    setDragIdx(null)
+    setDragOverIdx(null)
+  }
+
+  // ────────────────────────────────────────────────────────────────────────────
 
   const playAll = () => {
     if (!videos.length) return
@@ -463,6 +524,12 @@ function PlaylistEditor({ playlist, onBack, onUpdate, onDelete }) {
               video={video}
               idx={idx}
               total={videos.length}
+              isDragging={dragIdx === idx}
+              isDragOver={dragOverIdx === idx && dragIdx !== idx}
+              onDragStart={() => handleDragStart(idx)}
+              onDragOver={(e) => handleDragOver(e, idx)}
+              onDrop={() => handleDrop(idx)}
+              onDragEnd={handleDragEnd}
               onMoveUp={() => moveUp(idx)}
               onMoveDown={() => moveDown(idx)}
               onRemove={() => removeVideo(video.id)}
@@ -496,11 +563,19 @@ function PlaylistEditor({ playlist, onBack, onUpdate, onDelete }) {
 
 // ── Video row in editor ────────────────────────────────────────────────────────
 
-function VideoRow({ video, idx, total, onMoveUp, onMoveDown, onRemove, onPlay }) {
+function VideoRow({ video, idx, total, isDragging, isDragOver, onDragStart, onDragOver, onDrop, onDragEnd, onMoveUp, onMoveDown, onRemove, onPlay }) {
   const [imgFailed, setImgFailed] = useState(false)
 
   return (
-    <li className={styles.videoRow}>
+    <li
+      className={`${styles.videoRow} ${isDragging ? styles.vrDragging : ''} ${isDragOver ? styles.vrDragOver : ''}`}
+      draggable
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
+      <span className={styles.vrDragHandle} title="Drag to reorder"><DragHandleIcon /></span>
       <span className={styles.vrIndex}>{idx + 1}</span>
       <button className={styles.vrThumb} onClick={onPlay} title="Play">
         {!imgFailed ? (
@@ -576,4 +651,19 @@ function SparkleIcon() {
 }
 function VideoEmptyIcon() {
   return <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+}
+function BookmarkIcon({ filled }) {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+}
+function DragHandleIcon() {
+  return (
+    <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor">
+      <circle cx="4" cy="3"  r="1.4"/>
+      <circle cx="4" cy="8"  r="1.4"/>
+      <circle cx="4" cy="13" r="1.4"/>
+      <circle cx="8" cy="3"  r="1.4"/>
+      <circle cx="8" cy="8"  r="1.4"/>
+      <circle cx="8" cy="13" r="1.4"/>
+    </svg>
+  )
 }
