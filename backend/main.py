@@ -1074,6 +1074,6 @@ if __name__ == "__main__":
         url = f"http://127.0.0.1:{config.PORT}"
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
         print(f"[localott] Serving at {url}  (data in {paths.data_root()})")
-        uvicorn.run(app, host="127.0.0.1", port=config.PORT)
+        uvicorn.run(app, host=config.HOST, port=config.PORT)
     else:
         uvicorn.run("main:app", host=config.HOST, port=config.PORT, reload=True)
