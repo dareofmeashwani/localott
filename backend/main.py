@@ -19,6 +19,7 @@ import metadata
 import paths
 import playlist as playlist_mod
 import profiles as profile_store
+import user_playlists as user_pl_store
 import scan_service
 import scanner
 import storage
@@ -452,6 +453,92 @@ def list_playlists():
         key=lambda p: p.get("title", p.get("name", "")).lower(),
     )
     return {"playlists": result}
+
+
+# ── user playlists ─────────────────────────────────────────────────────────────
+
+def _hydrate_user_playlist(pl: dict) -> dict:
+    """Resolve video_ids to full video dicts; drop missing ones."""
+    videos = [v for vid in pl["video_ids"] if (v := scanner.by_id(vid)) is not None]
+    thumb  = videos[0]["id"] if videos else None
+    return {
+        "id":           pl["id"],
+        "title":        pl["title"],
+        "type":         "user",
+        "video_count":  len(videos),
+        "thumbnail_id": thumb,
+        "videos":       videos,
+        "created_at":   pl.get("created_at"),
+        "updated_at":   pl.get("updated_at"),
+    }
+
+
+class UserPlaylistCreate(BaseModel):
+    title: str
+
+class UserPlaylistUpdate(BaseModel):
+    title: str
+
+class UserPlaylistVideos(BaseModel):
+    video_ids: list[str]
+
+
+@app.get("/api/user-playlists")
+def list_user_playlists():
+    return {"playlists": [_hydrate_user_playlist(p) for p in user_pl_store.get_all()]}
+
+
+@app.get("/api/user-playlists/{playlist_id}")
+def get_user_playlist(playlist_id: str):
+    pl = user_pl_store.get_by_id(playlist_id)
+    if pl is None:
+        raise HTTPException(404, "Playlist not found")
+    return _hydrate_user_playlist(pl)
+
+
+@app.post("/api/user-playlists", status_code=201)
+def create_user_playlist(body: UserPlaylistCreate):
+    pl = user_pl_store.create(body.title.strip() or "Untitled Playlist")
+    return _hydrate_user_playlist(pl)
+
+
+@app.put("/api/user-playlists/{playlist_id}")
+def update_user_playlist(playlist_id: str, body: UserPlaylistUpdate):
+    pl = user_pl_store.update_title(playlist_id, body.title.strip() or "Untitled Playlist")
+    if pl is None:
+        raise HTTPException(404, "Playlist not found")
+    return _hydrate_user_playlist(pl)
+
+
+@app.delete("/api/user-playlists/{playlist_id}")
+def delete_user_playlist(playlist_id: str):
+    if not user_pl_store.delete(playlist_id):
+        raise HTTPException(404, "Playlist not found")
+    return {"ok": True}
+
+
+@app.post("/api/user-playlists/{playlist_id}/videos")
+def add_videos_to_playlist(playlist_id: str, body: UserPlaylistVideos):
+    pl = user_pl_store.add_videos(playlist_id, body.video_ids)
+    if pl is None:
+        raise HTTPException(404, "Playlist not found")
+    return _hydrate_user_playlist(pl)
+
+
+@app.delete("/api/user-playlists/{playlist_id}/videos/{video_id}")
+def remove_video_from_playlist(playlist_id: str, video_id: str):
+    pl = user_pl_store.remove_video(playlist_id, video_id)
+    if pl is None:
+        raise HTTPException(404, "Playlist not found")
+    return _hydrate_user_playlist(pl)
+
+
+@app.put("/api/user-playlists/{playlist_id}/videos")
+def reorder_playlist_videos(playlist_id: str, body: UserPlaylistVideos):
+    pl = user_pl_store.reorder(playlist_id, body.video_ids)
+    if pl is None:
+        raise HTTPException(404, "Playlist not found")
+    return _hydrate_user_playlist(pl)
 
 
 @app.get("/api/videos")

@@ -22,6 +22,16 @@ async function post(path, body = {}) {
   return res.json()
 }
 
+async function put(path, body = {}) {
+  const res = await fetch(BASE + path, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  return res.json()
+}
+
 async function del(path) {
   const res = await fetch(BASE + path, { method: 'DELETE' })
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
@@ -35,6 +45,16 @@ export const api = {
   getVideo:     (id) => get(`/api/videos/${id}`),
   getCategories: () => get('/api/categories'),
   getPlaylists: () => get('/api/playlists'),
+
+  // User playlists (create / edit / delete / reorder)
+  getUserPlaylists:       () => get('/api/user-playlists'),
+  getUserPlaylist:        (id) => get(`/api/user-playlists/${id}`),
+  createUserPlaylist:     (title) => post('/api/user-playlists', { title }),
+  updateUserPlaylist:     (id, title) => put(`/api/user-playlists/${id}`, { title }),
+  deleteUserPlaylist:     (id) => del(`/api/user-playlists/${id}`),
+  addToUserPlaylist:      (id, videoIds) => post(`/api/user-playlists/${id}/videos`, { video_ids: videoIds }),
+  removeFromUserPlaylist: (id, videoId) => del(`/api/user-playlists/${id}/videos/${videoId}`),
+  reorderUserPlaylist:    (id, videoIds) => put(`/api/user-playlists/${id}/videos`, { video_ids: videoIds }),
   search:       (q) => get(`/api/videos/search?q=${encodeURIComponent(q)}`),
   refresh:      () => post('/api/refresh'),
 

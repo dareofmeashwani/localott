@@ -526,8 +526,11 @@ def renumber_playlist(item_id: str) -> dict:
             skipped += 1
             continue
 
+        # Strip any existing sequence indicator (NN_ or "N Title" style) then re-prefix
+        bare_name = re.sub(r'^\d+[\s_]+', '', old_name)
+        new_name  = prefix + bare_name
+
         old_path = playlist_dir / old_name
-        new_name = prefix + old_name
         new_path = playlist_dir / new_name
 
         if not old_path.exists():
