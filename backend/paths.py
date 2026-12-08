@@ -53,5 +53,13 @@ def bundled_bin(name: str) -> str | None:
     if _IS_FROZEN:
         exe = resource_dir() / "bin" / (f"{name}.exe" if _WIN else name)
         if exe.exists():
+            if not _WIN:
+                # The executable bit can be dropped when PyInstaller unpacks a
+                # binary into a subdirectory (notably on Linux onefile builds);
+                # restore it so the helper can actually be launched.
+                try:
+                    exe.chmod(exe.stat().st_mode | 0o111)
+                except OSError:
+                    pass
             return str(exe)
     return shutil.which(name)

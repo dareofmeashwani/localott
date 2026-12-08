@@ -74,9 +74,100 @@ export default function SettingsPanel({ open, onClose, onManagePaths, onRescan, 
           })}
         </nav>
 
+        <DownloadDirSection open={open} />
         <YtCookiesSection open={open} />
       </aside>
     </>
+  )
+}
+
+// ── Download location section ──────────────────────────────────────────────
+
+function DownloadDirSection({ open }) {
+  const [path, setPath] = useState('')
+  const [isDefault, setIsDefault] = useState(true)
+  const [status, setStatus] = useState('idle') // idle | saving | saved | error
+  const [errMsg, setErrMsg] = useState('')
+
+  const load = () => {
+    api.getDownloadDir()
+      .then(d => {
+        setPath(d.path || '')
+        setIsDefault(!!d.is_default)
+      })
+      .catch(() => {})
+  }
+
+  useEffect(() => {
+    if (!open) return
+    load()
+  }, [open])
+
+  const persist = async (value) => {
+    setStatus('saving')
+    setErrMsg('')
+    try {
+      const res = await api.saveDownloadDir(value)
+      setPath(res.path || '')
+      setIsDefault(!!res.is_default)
+      setStatus('saved')
+      setTimeout(() => setStatus('idle'), 2000)
+    } catch (e) {
+      setErrMsg(e.message)
+      setStatus('error')
+      setTimeout(() => setStatus('idle'), 3000)
+    }
+  }
+
+  return (
+    <div className={styles.ytSection}>
+      <div className={styles.ytSectionTitle}>
+        <DownloadIcon />
+        <span>Download Location</span>
+      </div>
+      <p className={styles.ytSectionDesc}>
+        Where torrents, YouTube videos, direct links and uploads are saved.
+      </p>
+      <div className={styles.ytField}>
+        <label className={styles.ytLabel}>
+          Folder path
+          {isDefault && <span className={styles.ytOptional}>(default)</span>}
+        </label>
+        <input
+          className={styles.ytInput}
+          type="text"
+          placeholder="/Users/you/Movies/LocalOtt"
+          value={path}
+          onChange={e => setPath(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && persist(path.trim())}
+          spellCheck={false}
+        />
+      </div>
+      {status === 'error' && errMsg && (
+        <p className={styles.ytSectionDesc} style={{ color: '#f87171', marginTop: 0 }}>
+          {errMsg}
+        </p>
+      )}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button
+          className={`${styles.ytSaveBtn} ${status === 'saved' ? styles.ytSaveBtnSaved : status === 'error' ? styles.ytSaveBtnError : ''}`}
+          onClick={() => persist(path.trim())}
+          disabled={status === 'saving'}
+        >
+          {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved!' : status === 'error' ? 'Error' : 'Save'}
+        </button>
+        {!isDefault && (
+          <button
+            className={styles.ytSaveBtn}
+            style={{ background: 'var(--glass)' }}
+            onClick={() => persist('')}
+            disabled={status === 'saving'}
+          >
+            Reset to default
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -202,6 +293,15 @@ function YoutubeIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
       <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6a3 3 0 0 0-2.1 2.1C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1C24 15.9 24 12 24 12s0-3.9-.5-5.8zM9.75 15.5v-7l6.25 3.5-6.25 3.5z"/>
+    </svg>
+  )
+}
+function DownloadIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="7 10 12 15 17 10"/>
+      <line x1="12" y1="15" x2="12" y2="3"/>
     </svg>
   )
 }

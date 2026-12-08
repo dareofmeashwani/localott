@@ -15,9 +15,15 @@ from datetime import datetime
 from pathlib import Path
 
 from paths import data_root
+import storage
 
-_DOWNLOADS_DIR = data_root() / "downloads"
 _STORE         = data_root() / "data" / "uploads.json"
+
+
+def downloads_dir() -> Path:
+    d = storage.download_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 _queue: list[dict] = []
 _lock  = threading.Lock()

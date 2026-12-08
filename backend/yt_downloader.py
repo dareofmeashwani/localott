@@ -26,9 +26,15 @@ import yt_dlp
 import yt_dlp.utils
 
 from paths import bundled_bin, data_root
+import storage
 
-_DOWNLOADS_DIR = data_root() / "downloads"
 _STORE         = data_root() / "data" / "downloads_yt.json"
+
+
+def _downloads_dir() -> Path:
+    d = storage.download_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 _queue: list[dict] = []
 _lock  = threading.Lock()
@@ -227,7 +233,7 @@ def _download(item: dict):
     if item.get("cancelled"):
         return
 
-    _DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    base_dir = _downloads_dir()
 
     already_known = bool(item.get("type") and item.get("items"))
 
@@ -249,7 +255,7 @@ def _download(item: dict):
                 item["type"]  = "playlist"
                 item["title"] = info.get("title") or "YouTube Playlist"
 
-            playlist_dir = _DOWNLOADS_DIR / _safe_name(item["title"])
+            playlist_dir = base_dir / _safe_name(item["title"])
             playlist_dir.mkdir(parents=True, exist_ok=True)
 
             if not item.get("items"):
@@ -294,7 +300,7 @@ def _download(item: dict):
 
             sub = item["items"][0]
             if sub["status"] != "done":
-                _download_one(item, sub, item["url"], _DOWNLOADS_DIR)
+                _download_one(item, sub, item["url"], base_dir)
 
         if item.get("cancelled"):
             return
@@ -381,8 +387,11 @@ def _fetch_info(url: str) -> dict | None:
 
 # ── single-video download ─────────────────────────────────────────────────────
 
-def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path = _DOWNLOADS_DIR):
+def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path | None = None):
     parent_id = parent["id"]
+
+    if dest_dir is None:
+        dest_dir = _downloads_dir()
 
     if parent.get("cancelled"):
         sub["status"] = "cancelled"
@@ -497,7 +506,7 @@ def renumber_playlist(item_id: str) -> dict:
     if item.get("type") != "playlist":
         return {"error": "not a playlist"}
 
-    playlist_dir = _DOWNLOADS_DIR / _safe_name(item["title"])
+    playlist_dir = _downloads_dir() / _safe_name(item["title"])
     renamed, skipped, errors = 0, 0, []
 
     for idx, sub in enumerate(item.get("items", []), start=1):

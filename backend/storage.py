@@ -1,10 +1,16 @@
 import json
 import threading
+from pathlib import Path
 
 from paths import data_root
 
 _FILE = data_root() / "data" / "settings.json"
 _lock = threading.Lock()
+
+
+def default_download_dir() -> Path:
+    """System-defined fallback used when the user hasn't configured a path."""
+    return data_root() / "downloads"
 
 
 def _ensure_dir() -> None:
@@ -53,3 +59,25 @@ def set_yt_cookies(browser: str, file: str) -> None:
         data = _read()
         data["yt_cookies"] = {"browser": browser, "file": file}
         _write(data)
+
+
+def get_download_dir() -> str:
+    """Raw user-configured download path, or '' when none is set."""
+    with _lock:
+        return _read().get("download_dir", "")
+
+
+def set_download_dir(path: str) -> None:
+    with _lock:
+        data = _read()
+        data["download_dir"] = path
+        _write(data)
+
+
+def download_dir() -> Path:
+    """Effective base directory for all downloads & uploads.
+
+    Returns the user-configured path when set, otherwise the system default.
+    """
+    configured = get_download_dir()
+    return Path(configured).expanduser() if configured else default_download_dir()

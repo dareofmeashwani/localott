@@ -198,6 +198,56 @@ def save_yt_cookies_settings(body: YtCookiesBody):
     return {"ok": True}
 
 
+class DownloadDirBody(BaseModel):
+    path: str = ""
+
+
+@app.get("/api/settings/download-dir")
+def get_download_dir_settings():
+    """Return the effective download directory plus whether it's the default."""
+    configured = storage.get_download_dir()
+    return {
+        "path":       str(storage.download_dir()),
+        "configured": configured,
+        "default":    str(storage.default_download_dir()),
+        "is_default": not configured,
+    }
+
+
+@app.post("/api/settings/download-dir")
+def save_download_dir_settings(body: DownloadDirBody):
+    """Set (or reset) the base folder for all downloads & uploads.
+
+    An empty path resets to the system default. The chosen folder is created if
+    needed and registered as a library path so downloaded content is scanned.
+    """
+    raw = body.path.strip()
+
+    if raw:
+        target = Path(raw).expanduser()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise HTTPException(400, f"Cannot create or access folder: {exc}")
+        if not target.is_dir():
+            raise HTTPException(400, "Path is not a directory")
+        storage.set_download_dir(str(target))
+    else:
+        storage.set_download_dir("")
+
+    new_dir = str(storage.download_dir())
+    Path(new_dir).mkdir(parents=True, exist_ok=True)
+
+    # Register the download dir as a library path so new downloads are scanned.
+    current_paths = storage.get_paths() or list(config.VIDEO_PATHS)
+    if new_dir not in current_paths:
+        updated = current_paths + [new_dir]
+        storage.set_paths(updated)
+        scan_service.run_add_one(updated, [new_dir])
+
+    return {"ok": True, "path": new_dir, "is_default": not raw}
+
+
 # ── filesystem / library browse ───────────────────────────────────────────────
 
 @app.get("/api/fs/browse")
@@ -870,10 +920,9 @@ async def handle_upload(upload_id: str, request: Request):
     if not item:
         raise HTTPException(404, "Upload entry not found")
 
-    _DOWNLOADS_DIR = uploader._DOWNLOADS_DIR
-    _DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    dest_dir = uploader.downloads_dir()
 
-    dest      = uploader.safe_dest(_DOWNLOADS_DIR, item["filename"])
+    dest      = uploader.safe_dest(dest_dir, item["filename"])
     total     = item["size_total"]
     received  = 0
     start_t   = time.monotonic()
@@ -924,10 +973,17 @@ if __name__ == "__main__":
         # Frozen single-file build: no reload (needs an import string + source
         # tree), bind to loopback, and pop the browser once the server is up.
         import multiprocessing
+        import sys
         import threading
         import webbrowser
 
         multiprocessing.freeze_support()
+
+        # Windowed (no-console) builds have no stdout/stderr; sending print() or
+        # uvicorn log records to a None stream raises. Redirect to a log file.
+        if sys.stdout is None or sys.stderr is None:
+            log_fh = open(paths.data_root() / "localott.log", "a", buffering=1, encoding="utf-8")
+            sys.stdout = sys.stderr = log_fh
 
         url = f"http://127.0.0.1:{config.PORT}"
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()

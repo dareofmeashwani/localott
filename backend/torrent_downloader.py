@@ -22,9 +22,15 @@ from datetime import datetime
 from pathlib import Path
 
 from paths import bundled_bin, data_root
+import storage
 
-_DOWNLOADS_DIR = data_root() / "downloads" / "torrents"
 _STORE = data_root() / "data" / "downloads_torrent.json"
+
+
+def _downloads_dir() -> Path:
+    d = storage.download_dir() / "torrents"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 _RPC_PORT = 6880
 _RPC_URL = f"http://127.0.0.1:{_RPC_PORT}/jsonrpc"
@@ -208,7 +214,7 @@ def _ensure_aria2c() -> bool:
         if not aria2c:
             return False
 
-        _DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        downloads_dir = _downloads_dir()
 
         _aria2_proc = subprocess.Popen(
             [
@@ -217,7 +223,7 @@ def _ensure_aria2c() -> bool:
                 "--enable-rpc=true",
                 f"--rpc-listen-port={_RPC_PORT}",
                 "--rpc-listen-all=false",
-                f"--dir={_DOWNLOADS_DIR}",
+                f"--dir={downloads_dir}",
                 "--seed-time=0",
                 "--bt-save-metadata=false",
                 "--daemon=false",
@@ -247,7 +253,7 @@ def _ensure_aria2c() -> bool:
 def _submit_item(item: dict) -> None:
     """Add a queued item to aria2c and record its GID."""
     url = item["url"]
-    opts = {"dir": str(_DOWNLOADS_DIR), "seed-time": "0"}
+    opts = {"dir": str(_downloads_dir()), "seed-time": "0"}
     try:
         if url.startswith("magnet:"):
             gid = _rpc("aria2.addUri", [[url], opts])

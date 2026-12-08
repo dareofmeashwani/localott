@@ -1,5 +1,9 @@
 .PHONY: setup setup-backend setup-frontend setup-aria2 start backend frontend install clean binary
 
+# Recipes use bash builtins like `source`; force bash so they work on Linux too
+# (where /bin/sh is often dash and has no `source`).
+SHELL := /bin/bash
+
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
 setup: setup-backend setup-frontend #setup-aria2
@@ -61,7 +65,8 @@ PY := backend/.venv/bin/python
 PORT ?= 9001
 
 # Build a single self-contained executable (frontend + backend + ffmpeg/aria2c)
-# for the host platform. Output: dist/localott
+# for the host platform. Runs windowed (no terminal). Output: dist/LocalOtt.app
+# on macOS, dist/localott elsewhere.
 binary:
 	@echo "== 1/5 building frontend =="
 	cd frontend && npm install && npm run build
@@ -75,7 +80,11 @@ binary:
 	@printf 'PORT = $(PORT)\n' > backend/_build_defaults.py
 	$(PY) -m PyInstaller --noconfirm --clean --distpath dist packaging/localott.spec
 	@rm -f backend/_build_defaults.py
-	@echo "\nDone -> dist/localott  (default port: $(PORT))"
+	@if [ -d dist/LocalOtt.app ]; then \
+		echo "\nDone -> dist/LocalOtt.app  (default port: $(PORT))"; \
+	else \
+		echo "\nDone -> dist/localott  (default port: $(PORT))"; \
+	fi
 
 # ── Misc ──────────────────────────────────────────────────────────────────────
 

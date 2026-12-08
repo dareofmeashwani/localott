@@ -112,10 +112,27 @@ exe = EXE(
     strip=False,
     upx=False,
     runtime_tmpdir=None,
-    console=True,
+    console=False,  # windowed: no terminal window when launched
     icon=_icon_path(),
     disable_windowed_traceback=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
 )
+
+# On macOS a bare executable still spawns Terminal when double-clicked; wrap it
+# in a .app bundle so it launches silently in the background (server + browser).
+if platform.system() == "Darwin":
+    app = BUNDLE(
+        exe,
+        name="LocalOtt.app",
+        icon=_icon_path(),
+        bundle_identifier="com.localott.app",
+        info_plist={
+            "CFBundleName": "LocalOtt",
+            "CFBundleDisplayName": "LocalOtt",
+            "LSBackgroundOnly": False,
+            "NSHighResolutionCapable": True,
+        },
+    )
+

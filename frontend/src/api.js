@@ -47,6 +47,8 @@ export const api = {
   deleteFsEntry: (path) => del('/api/browse?' + new URLSearchParams({ path })),
   getYtCookies:  () => get('/api/settings/yt-cookies'),
   saveYtCookies: (data) => post('/api/settings/yt-cookies', data),
+  getDownloadDir: () => get('/api/settings/download-dir'),
+  saveDownloadDir: (path) => post('/api/settings/download-dir', { path }),
 
   // Profiles
   getProfiles:    () => get('/api/profiles'),

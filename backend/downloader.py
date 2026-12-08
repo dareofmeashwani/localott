@@ -29,8 +29,8 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from paths import data_root
+import storage
 
-_DOWNLOADS_DIR = data_root() / "downloads"
 _STORE         = data_root() / "data" / "downloads_direct.json"
 
 _queue: list[dict] = []
@@ -90,8 +90,9 @@ _load()
 # ── public API ────────────────────────────────────────────────────────────────
 
 def downloads_dir() -> Path:
-    _DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
-    return _DOWNLOADS_DIR
+    d = storage.download_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def add(url: str) -> dict:
