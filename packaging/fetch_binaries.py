@@ -175,18 +175,25 @@ def fetch_aria2(osname: str, arch: str, dest: Path) -> None:
         blob = _get(ARIA_WIN)
         _extract_member(blob, "aria2.zip", ["aria2c"], dest)
         return
-    # Linux / macOS static builds from q3aql.
-    tag = "v1.37.0"
-    candidates = {
-        ("linux", "amd64"): "aria2-1.37.0-linux-gnu-64bit-build1.tar.bz2",
-        ("linux", "arm64"): "aria2-1.37.0-linux-gnu-arm-64bit-build1.tar.bz2",
-        ("macos", "amd64"): "aria2-1.37.0-osx-darwin.tar.bz2",
-        ("macos", "arm64"): "aria2-1.37.0-osx-darwin.tar.bz2",
-    }
-    name = candidates[(osname, arch)]
-    url = f"https://github.com/q3aql/aria2-static-builds/releases/download/{tag}/{name}"
-    blob = _get(url)
-    _extract_member(blob, name, ["aria2c"], dest)
+    if osname == "linux":
+        # Static musl builds from abcfy2/aria2-static-build (maintained).
+        # Each zip contains a single `aria2c` binary at the archive root.
+        tag = "1.37.0"
+        candidates = {
+            ("linux", "amd64"): "aria2-x86_64-linux-musl_static.zip",
+            ("linux", "arm64"): "aria2-aarch64-linux-musl_static.zip",
+        }
+        name = candidates[(osname, arch)]
+        url = f"https://github.com/abcfy2/aria2-static-build/releases/download/{tag}/{name}"
+        blob = _get(url)
+        _extract_member(blob, name, ["aria2c"], dest)
+        return
+    # macOS: no maintained static-binary source; rely on PATH fallback
+    # (install with: brew install aria2).
+    raise RuntimeError(
+        "No static aria2c build available for macOS — "
+        "install via Homebrew (`brew install aria2`) and re-run."
+    )
 
 
 def path_fallback(tools: list[str], dest: Path) -> None:
