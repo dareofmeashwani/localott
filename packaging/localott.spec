@@ -51,14 +51,23 @@ else:
     print(f"[localott.spec] WARNING: {FRONTEND_DIST} missing — run `npm run build`.")
 
 binaries = []
-# Native helpers (ffmpeg/ffprobe/aria2c) are bundled as binaries into bin/,
-# where paths.bundled_bin() looks for them. (This is the layout that has always
-# worked; do not move them to `datas` — that regressed onefile extraction.)
+# Native helpers (ffmpeg/ffprobe/aria2c) go into datas, NOT binaries.
+#
+# Using `binaries` causes PyInstaller/LIEF to run ELF analysis and shared-lib
+# dependency collection on these statically-fetched ARM64 binaries.  On Linux
+# arm64 this repacking can corrupt large entries (ffmpeg ~80 MB) and produce a
+# CArchive entry that the bootloader cannot decompress at runtime, giving:
+#   "Failed to extract bin/ffmpeg: decompression resulted in return code -1"
+#
+# Using `datas` stores the files as raw bytes — no ELF processing, no size
+# inflation, no RPATH rewriting.  bundled_bin() in paths.py already restores
+# the executable bit after extraction (see paths.py lines 56-63), so there is
+# no permissions regression.
 if os.path.isdir(VENDOR):
     for fname in os.listdir(VENDOR):
         fpath = os.path.join(VENDOR, fname)
         if os.path.isfile(fpath):
-            binaries.append((fpath, "bin"))
+            datas.append((fpath, "bin"))
 else:
     print(f"[localott.spec] WARNING: {VENDOR} missing — run build/fetch_binaries.py.")
 
