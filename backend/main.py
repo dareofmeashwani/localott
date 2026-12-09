@@ -1065,6 +1065,31 @@ if __name__ == "__main__":
 
         multiprocessing.freeze_support()
 
+        # Remove _MEI* extraction dirs left behind by previous runs that did
+        # not clean up (uvicorn sometimes calls os._exit(), which bypasses
+        # PyInstaller's atexit cleanup).  Each orphaned dir is ~300 MB; they
+        # accumulate in the tmpdir and cause the next run's extraction to fail.
+        def _cleanup_stale_mei_dirs() -> None:
+            import glob
+            meipass = getattr(sys, "_MEIPASS", None)
+            if not meipass:
+                return
+            base   = os.path.dirname(meipass)
+            cutoff = time.time() - 3600  # older than 1 h → definitely stale
+            for d in glob.glob(os.path.join(base, "_MEI*")):
+                if not os.path.isdir(d):
+                    continue
+                if os.path.realpath(d) == os.path.realpath(meipass):
+                    continue  # don't remove our own extraction dir
+                try:
+                    if os.path.getmtime(d) < cutoff:
+                        shutil.rmtree(d, ignore_errors=True)
+                        print(f"[localott] removed stale extraction dir {os.path.basename(d)}")
+                except OSError:
+                    pass
+
+        _cleanup_stale_mei_dirs()
+
         # Windowed (no-console) builds have no stdout/stderr; sending print() or
         # uvicorn log records to a None stream raises. Redirect to a log file.
         if sys.stdout is None or sys.stderr is None:

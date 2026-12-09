@@ -123,7 +123,13 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    runtime_tmpdir=None,
+    # /var/tmp is a real filesystem (not tmpfs) and has GB of space; /tmp is a
+    # tmpfs capped at 50% of RAM on Raspberry Pi, so the ~300 MB extraction of
+    # this bundle fills it up.  If a previous run exited via os._exit() (which
+    # uvicorn sometimes does), it leaves its _MEI dir behind; the next run then
+    # fails with "decompression resulted in return code -1" (Z_ERRNO = no space).
+    # /var/tmp is FHS-standard on all Linux distros; keep None for other platforms.
+    runtime_tmpdir="/var/tmp" if platform.system() == "Linux" else None,
     console=False,  # windowed: no terminal window when launched
     icon=_icon_path(),
     disable_windowed_traceback=False,
