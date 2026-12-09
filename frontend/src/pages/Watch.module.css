@@ -23,7 +23,11 @@
 .player {
   width: 100%;
   max-width: calc((100vh - var(--nav-h)) * 16 / 9);
-  max-height: calc(100vh - var(--nav-h));
+  /* Explicit height is required: some browsers resolve `height: 100%` on
+     Vidstack's internal <video> to 0 when the parent has only `max-height`
+     with no `height`, collapsing the video surface (audio plays, no picture).
+     min() gives the right value whether the vw or vh limit is tighter. */
+  height: min(calc(100vw * 9 / 16), calc(100vh - var(--nav-h)));
   display: block;
   line-height: normal;
   outline: none;
@@ -451,8 +455,7 @@ kbd {
 .playerLoading {
   width: 100%;
   max-width: calc((100vh - var(--nav-h)) * 16 / 9);
-  max-height: calc(100vh - var(--nav-h));
-  aspect-ratio: 16 / 9;
+  height: min(calc(100vw * 9 / 16), calc(100vh - var(--nav-h)));
   background: #000;
 }
 
