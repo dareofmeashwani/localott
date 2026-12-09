@@ -46,6 +46,34 @@ def host_key() -> tuple[str, str]:
     return osname, arch
 
 
+# A real helper binary is at least this big; anything smaller is a truncated
+# download, an HTML error page, or a Git-LFS pointer. Bundling such a file makes
+# PyInstaller fail at runtime with "decompression resulted in return code -1".
+_MIN_BINARY_SIZE = 200 * 1024  # 200 KB
+_EXE_MAGICS = (
+    b"\x7fELF",            # Linux ELF
+    b"MZ",                 # Windows PE
+    b"\xcf\xfa\xed\xfe",   # Mach-O 64-bit LE
+    b"\xce\xfa\xed\xfe",   # Mach-O 32-bit LE
+    b"\xca\xfe\xba\xbe",   # Mach-O universal (fat)
+    b"\xfe\xed\xfa\xcf",   # Mach-O 64-bit BE
+)
+
+
+def _is_valid_binary(path: Path) -> bool:
+    """True if `path` looks like a genuine native executable (right size + a
+    known executable magic), i.e. safe to bundle."""
+    try:
+        if not path.is_file() or path.stat().st_size < _MIN_BINARY_SIZE:
+            return False
+        with path.open("rb") as fh:
+            head = fh.read(4)
+        return any(head.startswith(m) for m in _EXE_MAGICS)
+    except OSError:
+        return False
+
+
+
 def _ssl_context() -> ssl.SSLContext:
     """A verifying context backed by certifi's CA bundle when available.
 
@@ -90,6 +118,11 @@ def _extract_member(blob: bytes, archive_name: str, wanted: list[str], dest: Pat
                 out = dest / base
                 out.write_bytes(data)
                 out.chmod(0o755)
+                if not _is_valid_binary(out):
+                    size = out.stat().st_size if out.exists() else 0
+                    print(f"    !! {out.name} failed validation ({size} bytes) — discarding")
+                    out.unlink(missing_ok=True)
+                    return
                 found.add(key)
                 print(f"    -> {out.name}")
                 return
@@ -118,7 +151,7 @@ def fetch_ffmpeg(osname: str, arch: str, dest: Path) -> None:
         # evermeet ships standalone static x86_64 binaries (run via Rosetta 2 on
         # Apple Silicon) — one binary per zip, at the archive root.
         for tool in ("ffmpeg", "ffprobe"):
-            if (dest / tool).exists():
+            if _is_valid_binary(dest / tool):
                 continue
             blob = _get(f"https://evermeet.cx/ffmpeg/getrelease/{tool}/zip")
             _extract_member(blob, f"{tool}.zip", [tool], dest)
@@ -136,7 +169,7 @@ def fetch_ffmpeg(osname: str, arch: str, dest: Path) -> None:
 
 
 def fetch_aria2(osname: str, arch: str, dest: Path) -> None:
-    if (dest / ("aria2c.exe" if osname == "windows" else "aria2c")).exists():
+    if _is_valid_binary(dest / ("aria2c.exe" if osname == "windows" else "aria2c")):
         return
     if osname == "windows":
         blob = _get(ARIA_WIN)
@@ -159,13 +192,17 @@ def fetch_aria2(osname: str, arch: str, dest: Path) -> None:
 def path_fallback(tools: list[str], dest: Path) -> None:
     for tool in tools:
         target = dest / (f"{tool}.exe" if sys.platform.startswith("win") else tool)
-        if target.exists():
+        if _is_valid_binary(target):
             continue
         found = shutil.which(tool)
         if found:
             shutil.copy2(found, target)
             target.chmod(0o755)
-            print(f"    fallback: copied {found} -> {target.name}")
+            if _is_valid_binary(target):
+                print(f"    fallback: copied {found} -> {target.name}")
+            else:
+                print(f"    fallback: {found} is not a valid binary — skipping")
+                target.unlink(missing_ok=True)
         else:
             print(f"    WARNING: {tool} not found (download failed and not on PATH)")
 
@@ -192,6 +229,14 @@ def main() -> None:
         print(f"    download failed ({e}); will try PATH fallback")
 
     path_fallback(["ffmpeg", "ffprobe", "aria2c"], dest)
+
+    # Final safety net: never leave a corrupt helper on disk for PyInstaller to
+    # bundle — a bad file is the cause of the runtime "decompression ... return
+    # code -1" extraction failure.
+    for p in list(dest.iterdir()):
+        if p.is_file() and not _is_valid_binary(p):
+            print(f"  removing invalid {p.name} ({p.stat().st_size} bytes)")
+            p.unlink(missing_ok=True)
 
     have = {p.name for p in dest.iterdir() if p.is_file()}
     missing = want - have

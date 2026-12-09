@@ -51,18 +51,14 @@ else:
     print(f"[localott.spec] WARNING: {FRONTEND_DIST} missing — run `npm run build`.")
 
 binaries = []
-# Bundle the native helpers (ffmpeg/ffprobe/aria2c) as *datas*, NOT binaries.
-# PyInstaller post-processes everything in `binaries` on macOS — it rewrites
-# Mach-O load commands, may strip, and re-signs each file. That mangling
-# corrupts standalone helper executables and shows up at runtime as
-# "Failed to extract bin/aria2c: decompression resulted in return code -1".
-# As datas they are stored byte-for-byte and still land in <_MEIPASS>/bin/,
-# where paths.bundled_bin() looks for them.
+# Native helpers (ffmpeg/ffprobe/aria2c) are bundled as binaries into bin/,
+# where paths.bundled_bin() looks for them. (This is the layout that has always
+# worked; do not move them to `datas` — that regressed onefile extraction.)
 if os.path.isdir(VENDOR):
     for fname in os.listdir(VENDOR):
         fpath = os.path.join(VENDOR, fname)
         if os.path.isfile(fpath):
-            datas.append((fpath, "bin"))
+            binaries.append((fpath, "bin"))
 else:
     print(f"[localott.spec] WARNING: {VENDOR} missing — run build/fetch_binaries.py.")
 
