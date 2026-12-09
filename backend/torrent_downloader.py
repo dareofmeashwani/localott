@@ -35,6 +35,27 @@ def _downloads_dir() -> Path:
 _RPC_PORT = 6880
 _RPC_URL = f"http://127.0.0.1:{_RPC_PORT}/jsonrpc"
 
+# aria2c ships with NO built-in DHT bootstrap node, so a fresh start has an
+# empty DHT routing table and magnets that rely on DHT never find peers.
+# Seed DHT from well-known entry points and fall back to public trackers so
+# magnets without (working) trackers can still locate peers.
+_DHT_ENTRY_POINTS = [
+    "router.bittorrent.com:6881",
+    "dht.transmissionbt.com:6881",
+    "router.utorrent.com:6881",
+    "dht.libtorrent.org:25401",
+]
+_DEFAULT_TRACKERS = ",".join([
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.tracker.cl:1337/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://tracker.openbittorrent.com:6969/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://explodie.org:6969/announce",
+    "udp://tracker.moeking.me:6969/announce",
+])
+
 _queue: list[dict] = []
 _lock = threading.Lock()
 _aria2_lock = threading.Lock()
@@ -215,6 +236,8 @@ def _ensure_aria2c() -> bool:
             return False
 
         downloads_dir = _downloads_dir()
+        dht_file = data_root() / "data" / "dht.dat"
+        dht_file.parent.mkdir(parents=True, exist_ok=True)
 
         _aria2_proc = subprocess.Popen(
             [
@@ -225,12 +248,23 @@ def _ensure_aria2c() -> bool:
                 "--rpc-listen-all=false",
                 f"--dir={downloads_dir}",
                 "--seed-time=0",
-                "--bt-save-metadata=false",
+                "--bt-save-metadata=true",
                 "--daemon=false",
                 "--quiet=true",
                 "--allow-overwrite=true",
                 "--auto-file-renaming=false",
                 "--max-concurrent-downloads=5",
+                # ── BitTorrent peer discovery ──────────────────────────────
+                "--file-allocation=none",
+                "--enable-dht=true",
+                "--enable-dht6=false",
+                "--bt-enable-lpd=true",
+                "--enable-peer-exchange=true",
+                "--dht-entry-point=" + _DHT_ENTRY_POINTS[0],
+                f"--dht-file-path={dht_file}",
+                f"--bt-tracker={_DEFAULT_TRACKERS}",
+                "--bt-max-peers=0",          # unlimited peers per torrent
+                "--follow-torrent=true",
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -292,6 +326,9 @@ def _apply_status(item_id: str, st: dict) -> bool:
     eta     = int((total - done) / speed) if speed > 0 and total > done else None
     pct     = round(done / total * 100) if total > 0 else 0
     name    = ((st.get("bittorrent") or {}).get("info") or {}).get("name")
+    # When a magnet's metadata download finishes, aria2c starts a *separate*
+    # download (a new GID, reported here) for the actual file content.
+    followed = st.get("followedBy") or []
     files   = [
         {"name": Path(f.get("path", "")).name,
          "size": int(f.get("length", 0)),
@@ -306,6 +343,13 @@ def _apply_status(item_id: str, st: dict) -> bool:
                 continue
             if name and (item["title"] == item["url"] or item["status"] == "metadata"):
                 item["title"] = name
+            # Magnet metadata resolved → follow the spawned content GID instead
+            # of treating this (metadata-only) download as the finished torrent.
+            if followed:
+                item["gid"]    = followed[0]
+                item["status"] = "metadata"
+                item["progress"] = 0
+                break
             if aria_st == "active":
                 item.update(
                     status="downloading",
