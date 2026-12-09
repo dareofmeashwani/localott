@@ -21,6 +21,7 @@ the URL path, because relative segment URIs drop query strings):
 Text subtitles are served as WebVTT sidecars instead (toggle, no reload).
 """
 
+import concurrent.futures
 import json
 import os
 import re
@@ -40,6 +41,7 @@ TRANSCODE_DIR.mkdir(parents=True, exist_ok=True)
 SEG_SECONDS = 6
 _CACHE_CAP_BYTES = 10 * 1024**3  # ~10 GB soft cap, oldest segments evicted first
 _FF_TIMEOUT = 180               # per-segment ffmpeg wall-clock guard (s)
+_PREFETCH_AHEAD = 3             # segments to warm up after each served segment
 
 # Direct-play gates. Container is keyed off the real file extension because
 # ffprobe reports both .mkv and .webm as "matroska,webm" and can't tell them
@@ -58,6 +60,16 @@ _probe_lock = threading.Lock()
 _seg_locks: dict[str, threading.Lock] = {}
 _seg_locks_guard = threading.Lock()
 _ff_semaphore = threading.Semaphore(3)   # cap simultaneous ffmpeg processes
+
+# Background prefetch pool — 2 workers pre-transcode upcoming segments after
+# each request so sequential playback and short forward seeks never stall.
+# Workers still acquire _ff_semaphore so they never exceed the global 3-process
+# cap; they just get queued rather than blocked in the calling thread.
+_prefetch_executor = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="pf-seg"
+)
+_prefetch_scheduled: set[str] = set()
+_prefetch_guard = threading.Lock()
 
 _VARIANT_RE = re.compile(r"^a(\d+)-s(none|burn\d+)$")
 
@@ -84,7 +96,7 @@ def _select_encoder() -> tuple[str, bool]:
 
     if sys.platform == "darwin" and "h264_videotoolbox" in enc:
         return ("h264_videotoolbox", True)
-    for cand in ("h264_nvenc", "h264_qsv", "h264_amf"):   # NVIDIA / Intel / AMD
+    for cand in ("h264_nvenc", "h264_qsv", "h264_amf", "h264_v4l2m2m"):   # NVIDIA / Intel / AMD / RPi
         if cand in enc:
             return (cand, False)
     return ("libx264", False)
@@ -311,22 +323,26 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     if _VT_DECODE:
         cmd += ["-hwaccel", "videotoolbox"]
 
-    # -ss before -i = fast, 0-based seek (so -t 6 captures exactly one segment).
-    # -output_ts_offset then shifts the muxed timestamps to the segment's true
-    # position (seg1 → 6s, seg2 → 12s …) giving hls.js one continuous timeline;
-    # without the offset every segment would restart at 0 and playback would
-    # stall after the first.
+    # -fflags +fastseek: allow the demuxer to skip deep index rebuilding on
+    # seek (safe here because -ss before -i already does container-level seek).
+    # -ss before -i = fast 0-based input seek; -t 6 captures exactly one segment.
+    # -output_ts_offset shifts muxed timestamps so hls.js sees one continuous
+    # timeline instead of each segment restarting at 0 (which causes stalls).
     if burn_sub is not None:
-        cmd += ["-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+        cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
         cmd += ["-filter_complex", f"[0:v:0][0:s:{burn_sub}]overlay[vo]",
                 "-map", "[vo]", "-map", f"0:a:{audio_idx}?"]
     else:
-        cmd += ["-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+        cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
         cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?"]
 
     if _VENC == "libx264":
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-g", "180", "-keyint_min", "180", "-sc_threshold", "0"]
+    elif _VENC == "h264_v4l2m2m":
+        # Raspberry Pi V4L2 M2M hardware encoder: much faster than libx264.
+        # Bitrate-controlled (no CRF); shorter GOP keeps seek accuracy sharp.
+        cmd += ["-c:v", "h264_v4l2m2m", "-b:v", bv, "-g", "60"]
     else:
         cmd += ["-c:v", _VENC, "-profile:v", "high",
                 "-b:v", bv, "-maxrate", bv, "-bufsize", bufsize]
@@ -350,12 +366,14 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
     out = segment_path(video_id, variant, n)
     if out.exists() and out.stat().st_size > 0:
         _touch(out)
+        _trigger_prefetch(video_id, variant, n)
         return out
 
     key = f"{video_id}:{variant}:{n}"
     with _seg_lock(key):
         if out.exists() and out.stat().st_size > 0:   # produced while we waited
             _touch(out)
+            _trigger_prefetch(video_id, variant, n)
             return out
         out.parent.mkdir(parents=True, exist_ok=True)
         info = probe(video_id)
@@ -372,7 +390,82 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
             err = r.stderr.decode("utf-8", "ignore")[:500] if r.stderr else ""
             raise RuntimeError(f"ffmpeg segment failed: {err}")
         os.replace(tmp, out)
+
+    _trigger_prefetch(video_id, variant, n)
     return out
+
+
+# ── look-ahead prefetch ──────────────────────────────────────────────────────────
+
+def _trigger_prefetch(video_id: str, variant: str, n: int) -> None:
+    """Schedule the next _PREFETCH_AHEAD segments for background transcoding.
+
+    Called after every cache-hit or fresh transcode.  Prefetch workers do NOT
+    recursively trigger further prefetch (only direct player requests do), so
+    the look-ahead window stays bounded at _PREFETCH_AHEAD segments.
+    """
+    for ahead in range(1, _PREFETCH_AHEAD + 1):
+        _schedule_prefetch(video_id, variant, n + ahead)
+
+
+def _schedule_prefetch(video_id: str, variant: str, seg_n: int) -> None:
+    """Enqueue a segment for background transcoding if not already cached/scheduled."""
+    # Don't schedule beyond the last segment of this video.
+    with _probe_lock:
+        cached = _probe_cache.get(video_id)
+    if cached:
+        dur = cached["info"].get("duration") or 0
+        if dur > 0 and seg_n > int(dur // SEG_SECONDS):
+            return
+
+    out = segment_path(video_id, variant, seg_n)
+    if out.exists() and out.stat().st_size > 0:
+        return  # already cached
+
+    key = f"{video_id}:{variant}:{seg_n}"
+    with _prefetch_guard:
+        if key in _prefetch_scheduled:
+            return  # already in the queue or in progress
+        _prefetch_scheduled.add(key)
+
+    _prefetch_executor.submit(_do_prefetch, video_id, variant, seg_n)
+
+
+def _do_prefetch(video_id: str, variant: str, n: int) -> None:
+    """Worker: transcode a segment silently; no recursive prefetch on completion."""
+    key = f"{video_id}:{variant}:{n}"
+    try:
+        out = segment_path(video_id, variant, n)
+        if out.exists() and out.stat().st_size > 0:
+            return  # already cached by the time the worker ran
+
+        # Acquire the per-segment lock and the global ff semaphore exactly as
+        # ensure_segment does, so we never exceed 3 concurrent ffmpeg processes.
+        with _seg_lock(key):
+            if out.exists() and out.stat().st_size > 0:
+                return
+            video = scanner.by_id(video_id)
+            if not video:
+                return
+            audio_idx, burn_sub = parse_variant(variant)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            info = probe(video_id)
+            ff = paths.bundled_bin("ffmpeg")
+            if not ff:
+                return
+            tmp = out.parent / f"{out.name}.part"
+            cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp)
+            with _ff_semaphore:
+                r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
+            if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                os.replace(tmp, out)
+            elif tmp.exists():
+                tmp.unlink()
+    except Exception:
+        pass  # prefetch failures are silent — the player will request on demand
+    finally:
+        with _prefetch_guard:
+            _prefetch_scheduled.discard(key)
 
 
 # ── WebVTT subtitle sidecars ─────────────────────────────────────────────────────
