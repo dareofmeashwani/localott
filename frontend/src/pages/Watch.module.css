@@ -23,42 +23,36 @@
 /* Establishes a definite 16:9 box — the containing block for the player
    and all absolutely-positioned overlays.
 
-   Sizing strategy (three tiers, applied in order):
-   1. Base: height = 100vw * 9/16 (portrait/narrow viewports, old browsers)
-   2. @media wide: height = 100vh - nav (landscape/TV — viewport is 16:9+)
-   3. @supports aspect-ratio: height: auto driven by aspect-ratio (modern browsers)
+   Two-tier sizing via media queries only (no aspect-ratio / @supports):
+   - Narrow / portrait / old browsers: height = 100vw × 9/16
+   - Wide / landscape / TV (≥16:9):   height = 100vh − nav-bar
 
-   This avoids the specificity battle Vidstack causes against height: min(…)
-   on the player element itself, and gives Tizen/Samsung TV (no aspect-ratio
-   support) a correct explicit height via the media-query tier. */
+   Intentionally avoids CSS aspect-ratio and @supports.  Tizen/Samsung TV
+   browsers may evaluate @supports(aspect-ratio:1) as true (the token is
+   recognised) but then silently fail to compute height from aspect-ratio,
+   reverting to height:auto and collapsing the sizer to 0px. Pure media
+   queries are universally reliable. */
 .playerSizer {
   position: relative;
   width: 100%;
   max-width: calc((100vh - var(--nav-h)) * 16 / 9);
-  height: calc(100vw * 9 / 16);  /* narrow / portrait fallback */
+  height: calc(100vw * 9 / 16);  /* portrait / narrow fallback */
 }
 @media (min-aspect-ratio: 16/9) {
   .playerSizer {
-    height: calc(100vh - var(--nav-h));  /* wide / landscape / TV */
-  }
-}
-@supports (aspect-ratio: 1) {
-  .playerSizer {
-    height: auto;
-    aspect-ratio: 16 / 9;
+    height: calc(100vh - var(--nav-h));  /* landscape / TV / wide monitor */
   }
 }
 
-/* Player fills the sizer; explicit top/left/right/bottom for Tizen compat. */
+/* Player fills the sizer.
+   position:relative + height:100% (not absolute) avoids a Tizen compositing
+   bug where <video> inside position:absolute containers isn't painted.
+   height:100% works because the sizer always has an explicit height above. */
 .player {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  display: block;
   width: 100%;
   height: 100%;
-  display: block;
   line-height: normal;
   outline: none;
 }

@@ -75,6 +75,28 @@ _VARIANT_RE = re.compile(r"^a(\d+)-s(none|burn\d+)$")
 
 
 # ── hardware acceleration selection (once at import, cross-platform) ─────────────
+def _test_encoder(ff: str, enc: str) -> bool:
+    """Return True if enc actually works on this machine (device accessible, etc.).
+
+    Many systems list h264_v4l2m2m in ffmpeg's encoder list but the V4L2
+    device (/dev/video10) isn't accessible — the encoder appears available but
+    every encode fails at runtime.  This quick test encode catches that case
+    before we commit to the encoder.
+    """
+    try:
+        r = subprocess.run(
+            [ff, "-nostdin", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "color=black:s=160x128:r=1",
+             "-vf", "format=yuv420p",
+             "-c:v", enc, "-b:v", "200k", "-frames:v", "1",
+             "-f", "null", "-"],
+            capture_output=True, timeout=15,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 def _select_encoder() -> tuple[str, bool]:
     """
     Pick the best available H.264 encoder for this OS.
@@ -83,6 +105,10 @@ def _select_encoder() -> tuple[str, bool]:
     ``-hwaccel`` for VideoToolbox (reliable with ``-ss`` seeking); other HW
     encoders (NVENC/QSV/AMF) decode in software and encode in hardware, which
     is robust on every driver. ``libx264`` is the universal software fallback.
+
+    Each hardware encoder candidate is verified with a test encode — being
+    listed in ``ffmpeg -encoders`` doesn't mean the device is accessible
+    (e.g. h264_v4l2m2m on RPi requires /dev/video10 and correct permissions).
     """
     ff = paths.bundled_bin("ffmpeg")
     if not ff:
@@ -98,7 +124,11 @@ def _select_encoder() -> tuple[str, bool]:
         return ("h264_videotoolbox", True)
     for cand in ("h264_nvenc", "h264_qsv", "h264_amf", "h264_v4l2m2m"):   # NVIDIA / Intel / AMD / RPi
         if cand in enc:
-            return (cand, False)
+            if _test_encoder(ff, cand):
+                print(f"[transcode] Hardware encoder selected: {cand}")
+                return (cand, False)
+            print(f"[transcode] {cand} listed but test encode failed — skipping")
+    print("[transcode] Using software encoder: libx264")
     return ("libx264", False)
 
 
@@ -313,14 +343,16 @@ def _bitrate_for(height: int | None) -> str:
 
 
 def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
-                       audio_idx: int, burn_sub: int | None, tmp: Path) -> list[str]:
+                       audio_idx: int, burn_sub: int | None, tmp: Path,
+                       venc: str | None = None) -> list[str]:
     segstart = n * SEG_SECONDS
     bv = _bitrate_for((info.get("video") or {}).get("height"))
 
     bufsize = f"{int(bv.rstrip('M')) * 2}M"
+    enc = venc or _VENC   # caller can override the global encoder (e.g. libx264 fallback)
 
     cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error"]
-    if _VT_DECODE:
+    if _VT_DECODE and not venc:   # don't add hwaccel when overriding to sw encoder
         cmd += ["-hwaccel", "videotoolbox"]
 
     # -fflags +fastseek: allow the demuxer to skip deep index rebuilding on
@@ -333,7 +365,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     # of 16. Many MKV rips have heights like 1076, 818, 1038, etc. which are not
     # 16-aligned and cause the hardware encoder to fail. We use a scale filter to
     # crop down to the nearest 16-aligned size (visually imperceptible change).
-    need_align = (_VENC == "h264_v4l2m2m")
+    need_align = (enc == "h264_v4l2m2m")
     _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p"
 
     cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
@@ -350,10 +382,10 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
         if need_align:
             cmd += ["-vf", _ALIGN]
 
-    if _VENC == "libx264":
+    if enc == "libx264":
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-g", "180", "-keyint_min", "180", "-sc_threshold", "0"]
-    elif _VENC == "h264_v4l2m2m":
+    elif enc == "h264_v4l2m2m":
         # RPi V4L2 M2M hardware encoder: much faster than libx264.
         # Bitrate-controlled (no CRF); shorter GOP keeps seek accuracy sharp.
         cmd += ["-c:v", "h264_v4l2m2m", "-b:v", bv, "-g", "60"]
@@ -403,6 +435,24 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
                 tmp.unlink()
             err = r.stderr.decode("utf-8", "ignore")[:500] if r.stderr else ""
             print(f"[transcode] ffmpeg failed {video_id} seg{n} rc={r.returncode}: {err}")
+            # If a hardware encoder was used, retry once with libx264 — the HW
+            # device may be busy or fail for a specific input even if the startup
+            # test passed (e.g. /dev/video10 acquired by another process).
+            if _VENC != "libx264":
+                print(f"[transcode] Retrying seg{n} with libx264 fallback")
+                cmd2 = _build_segment_cmd(ff, video["path"], info, n,
+                                          audio_idx, burn_sub, tmp, venc="libx264")
+                with _ff_semaphore:
+                    r2 = subprocess.run(cmd2, capture_output=True, timeout=_FF_TIMEOUT)
+                if r2.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                    os.replace(tmp, out)
+                    _trigger_prefetch(video_id, variant, n)
+                    return out
+                if tmp.exists():
+                    tmp.unlink()
+                err2 = r2.stderr.decode("utf-8", "ignore")[:500] if r2.stderr else ""
+                print(f"[transcode] libx264 fallback also failed rc={r2.returncode}: {err2}")
+                raise RuntimeError(f"ffmpeg segment failed: {err2 or err}")
             raise RuntimeError(f"ffmpeg segment failed: {err}")
         os.replace(tmp, out)
 
