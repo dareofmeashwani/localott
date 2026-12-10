@@ -21,20 +21,41 @@
 }
 
 /* Establishes a definite 16:9 box — the containing block for the player
-   and all absolutely-positioned overlays.  aspect-ratio + max-width is
-   universally supported and avoids specificity battles with Vidstack's
-   own height rules (which were overriding the previous height: min(…)). */
+   and all absolutely-positioned overlays.
+
+   Sizing strategy (three tiers, applied in order):
+   1. Base: height = 100vw * 9/16 (portrait/narrow viewports, old browsers)
+   2. @media wide: height = 100vh - nav (landscape/TV — viewport is 16:9+)
+   3. @supports aspect-ratio: height: auto driven by aspect-ratio (modern browsers)
+
+   This avoids the specificity battle Vidstack causes against height: min(…)
+   on the player element itself, and gives Tizen/Samsung TV (no aspect-ratio
+   support) a correct explicit height via the media-query tier. */
 .playerSizer {
   position: relative;
   width: 100%;
   max-width: calc((100vh - var(--nav-h)) * 16 / 9);
-  aspect-ratio: 16 / 9;
+  height: calc(100vw * 9 / 16);  /* narrow / portrait fallback */
+}
+@media (min-aspect-ratio: 16/9) {
+  .playerSizer {
+    height: calc(100vh - var(--nav-h));  /* wide / landscape / TV */
+  }
+}
+@supports (aspect-ratio: 1) {
+  .playerSizer {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
 }
 
-/* Player fills the sizer; height is implicit from inset: 0. */
+/* Player fills the sizer; explicit top/left/right/bottom for Tizen compat. */
 .player {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -45,7 +66,10 @@
 /* ── Player loading placeholder (while probing format) ───────────────── */
 .playerLoading {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   background: #000;
 }
 
@@ -465,14 +489,6 @@ kbd {
   padding: 2px 9px;
   border-radius: 20px;
   white-space: nowrap;
-}
-
-/* ── Player loading placeholder (while probing format) ───────────────── */
-.playerLoading {
-  width: 100%;
-  max-width: calc((100vh - var(--nav-h)) * 16 / 9);
-  height: min(calc(100vw * 9 / 16), calc(100vh - var(--nav-h)));
-  background: #000;
 }
 
 /* ── Audio / subtitle track menu (transcoded files) ──────────────────── */
