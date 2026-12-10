@@ -504,16 +504,16 @@ export default function Watch() {
             <div className={styles.resumeBox}>
               <div className={styles.resumeIcon}>👀</div>
               <p className={styles.resumeText}>
-                {stillWatching === ‘paused’
-                  ? <>Paused — we didn’t detect any activity.<br/>Ready to keep watching?</>
+                {stillWatching === 'paused'
+                  ? <>Paused — we didn't detect any activity.<br/>Ready to keep watching?</>
                   : <>Are you still watching?</>}
               </p>
               <div className={styles.resumeActions}>
                 <button className={styles.resumeBtn} onClick={confirmStillWatching}>
-                  {stillWatching === ‘paused’ ? ‘Resume’ : "I’m still watching"}
+                  {stillWatching === 'paused' ? 'Resume' : "I'm still watching"}
                 </button>
               </div>
-              {stillWatching === ‘prompt’ && swCountdown !== null && (
+              {stillWatching === 'prompt' && swCountdown !== null && (
                 <div className={styles.countdownBar}>
                   <div
                     className={styles.countdownFill}
