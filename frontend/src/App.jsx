@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { ProfileProvider } from './context/ProfileContext'
 import { useProfile } from './context/ProfileContext'
@@ -9,13 +9,14 @@ import SettingsPanel from './components/SettingsPanel'
 import ManagePathsDialog from './components/ManagePathsDialog'
 import ProfilesDialog from './components/ProfilesDialog'
 import ProfileGate from './components/ProfileGate'
-import Home from './pages/Home'
-import Browse from './pages/Browse'
-import Watch from './pages/Watch'
-import Search from './pages/Search'
-import Watchlist from './pages/Watchlist'
-import Playlists from './pages/Playlists'
-import Downloads from './pages/Downloads'
+
+const Home      = lazy(() => import('./pages/Home'))
+const Browse    = lazy(() => import('./pages/Browse'))
+const Watch     = lazy(() => import('./pages/Watch'))
+const Search    = lazy(() => import('./pages/Search'))
+const Watchlist = lazy(() => import('./pages/Watchlist'))
+const Playlists = lazy(() => import('./pages/Playlists'))
+const Downloads = lazy(() => import('./pages/Downloads'))
 
 const toastStyle = {
   position: 'fixed',
@@ -117,15 +118,17 @@ function AppContent() {
         open={profilesOpen}
         onClose={() => setProfilesOpen(false)}
       />
-      <Routes>
-        <Route path="/" element={<Home scanning={scanning} scanCount={scanCount} />} />
-        <Route path="/browse" element={<Browse />} />
-        <Route path="/watch/:id" element={<Watch />} />
-        <Route path="/search" element={<Search />} />
-        <Route path="/watchlist" element={<Watchlist />} />
-        <Route path="/playlists" element={<Playlists />} />
-        <Route path="/downloads" element={<Downloads />} />
-      </Routes>
+      <Suspense fallback={null}>
+        <Routes>
+          <Route path="/" element={<Home scanning={scanning} scanCount={scanCount} />} />
+          <Route path="/browse" element={<Browse />} />
+          <Route path="/watch/:id" element={<Watch />} />
+          <Route path="/search" element={<Search />} />
+          <Route path="/watchlist" element={<Watchlist />} />
+          <Route path="/playlists" element={<Playlists />} />
+          <Route path="/downloads" element={<Downloads />} />
+        </Routes>
+      </Suspense>
       {scanToast && (
         <div style={toastStyle}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="2.5" strokeLinecap="round">

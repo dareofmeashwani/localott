@@ -6,6 +6,7 @@ from paths import data_root
 
 _FILE = data_root() / "data" / "settings.json"
 _lock = threading.Lock()
+_cache: dict | None = None
 
 
 def default_download_dir() -> Path:
@@ -18,20 +19,27 @@ def _ensure_dir() -> None:
 
 
 def _read() -> dict:
+    global _cache
+    if _cache is not None:
+        return dict(_cache)
     if _FILE.exists():
         try:
-            return json.loads(_FILE.read_text())
+            _cache = json.loads(_FILE.read_text())
+            return dict(_cache)
         except Exception:
             pass
+    _cache = {}
     return {}
 
 
 def _write(data: dict) -> None:
+    global _cache
     _ensure_dir()
     tmp = _FILE.with_suffix(".tmp")
     try:
         tmp.write_text(json.dumps(data, indent=2))
         tmp.replace(_FILE)
+        _cache = data
     except Exception as e:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"Failed to save settings: {e}") from e

@@ -3,6 +3,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+from paths import bundled_bin
+
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".m2ts"}
 
 # Files smaller than this are almost certainly source code / config, not video.
@@ -56,9 +58,12 @@ def _clean_title(stem: str) -> str:
 
 
 def _get_duration(path: str) -> float | None:
+    ffprobe = bundled_bin("ffprobe")
+    if not ffprobe:
+        return None
     try:
         r = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-show_entries",
+            [ffprobe, "-v", "quiet", "-show_entries",
              "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
             capture_output=True, text=True, timeout=5,
         )
