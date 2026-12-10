@@ -424,7 +424,20 @@ def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path | None = Non
                 sub["filename"] = Path(fname).name
 
     ydl_opts: dict = {
-        "format":              "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
+        # Prefer up to 1440p (2560×1440).  Ordering:
+        #   1. Best ≤1440p MP4 video + M4A audio  — cleanest merge, wide compat
+        #   2. Best ≤1440p any-codec + best audio  — codec-agnostic fallback
+        #   3. Best ≤1440p single-file MP4          — pre-merged stream
+        #   4. Best ≤1440p single-file any          — broadest single-file match
+        #   5. `best` without height cap            — final safety net for rare
+        #      videos that only offer resolutions above 1440p
+        "format": (
+            "bestvideo[height<=1440][ext=mp4]+bestaudio[ext=m4a]/"
+            "bestvideo[height<=1440]+bestaudio/"
+            "best[height<=1440][ext=mp4]/"
+            "best[height<=1440]/"
+            "best"
+        ),
         "merge_output_format": "mp4",
         "outtmpl":             str(dest_dir / (_seq_prefix(sub, parent.get("total_count", 1)) + "%(title)s.%(ext)s")),
         "noplaylist":          True,
@@ -465,6 +478,10 @@ def _download_one(parent: dict, sub: dict, url: str, dest_dir: Path | None = Non
         if full:
             vid_id = hashlib.md5(full.encode()).hexdigest()
             scanner.add_video_file(full, str(dest_dir))
+            import thumbnails  # deferred — avoids circular import at module init
+            out = thumbnails.THUMB_DIR / f"{vid_id}.jpg"
+            if not out.exists():
+                thumbnails.extract_bg(vid_id, full, out)
 
         sub.update(status="done", progress=100, speed_bps=0, eta_seconds=None, video_id=vid_id)
         parent["done_count"] = parent.get("done_count", 0) + 1
