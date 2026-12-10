@@ -62,13 +62,19 @@ def _video_duration(path: str) -> float | None:
 
 def extract(video_path: str, out: Path) -> bool:
     """
-    Extract best-looking frame from video_path into out (JPEG).
+    Extract a representative frame from video_path into out (JPEG).
 
-    Strategy: seek to ~15% (clamped 5–120 s), apply FFmpeg 'thumbnail' filter
-    that picks the most visually complex frame out of 300 candidates, scale/pad
-    to 640×360, sharpen slightly, boost saturation.
-    Falls back to shorter seeks before giving up.
-    Returns True on success.
+    Two-tier strategy per seek point:
+      1. Quality pass — thumbnail=50 picks the most visually complex frame out of
+         50 candidates, scaled/padded to 640×360 with mild sharpening and saturation.
+         Timeout: 20 s.  Adequate on Raspberry Pi for typical video files.
+      2. Fast fallback — single-frame grab at the seek point, no thumbnail filter.
+         Timeout: 10 s.  Used when the quality pass times out (large/slow file).
+
+    thumbnail=300 (the original value) decoded hundreds of frames and easily
+    exceeded the 30 s timeout on Raspberry Pi, leaving every video without a
+    thumbnail.  Reducing to 50 frames keeps quality acceptable while staying
+    well within budget on ARM hardware.
     """
     duration = _video_duration(video_path)
     candidates: list[float] = []
@@ -79,35 +85,48 @@ def extract(video_path: str, out: Path) -> bool:
 
     ffmpeg = bundled_bin("ffmpeg")
     if not ffmpeg:
+        print("[thumbnails] ffmpeg not found")
         return False
 
-    vf = (
-        "thumbnail=300,"
+    vf_quality = (
+        "thumbnail=50,"
         "scale=640:360:force_original_aspect_ratio=decrease:flags=lanczos,"
         "pad=640:360:(ow-iw)/2:(oh-ih)/2:color=black,"
         "unsharp=3:3:1.0:3:3:0.0,"
         "eq=saturation=1.15:contrast=1.05"
     )
+    vf_fast = (
+        "scale=640:360:force_original_aspect_ratio=decrease:flags=bilinear,"
+        "pad=640:360:(ow-iw)/2:(oh-ih)/2:color=black"
+    )
 
     for seek in candidates:
-        try:
-            subprocess.run(
-                [
-                    ffmpeg, "-y",
-                    "-ss", f"{seek:.2f}",
-                    "-i", video_path,
-                    "-vf", vf,
-                    "-frames:v", "1",
-                    "-q:v", "2",
-                    str(out),
-                ],
-                capture_output=True,
-                timeout=30,
-            )
-            if out.exists() and out.stat().st_size > 0:
-                return True
-        except Exception:
-            pass
+        for label, vf, timeout in [("quality", vf_quality, 20), ("fast", vf_fast, 10)]:
+            out.unlink(missing_ok=True)
+            try:
+                r = subprocess.run(
+                    [
+                        ffmpeg, "-y",
+                        "-ss", f"{seek:.2f}",
+                        "-i", video_path,
+                        "-vf", vf,
+                        "-frames:v", "1",
+                        "-q:v", "2",
+                        str(out),
+                    ],
+                    capture_output=True,
+                    timeout=timeout,
+                )
+                if out.exists() and out.stat().st_size > 0:
+                    return True
+                if r.returncode != 0:
+                    err = (r.stderr or b"").decode("utf-8", "replace").strip()
+                    print(f"[thumbnails] ffmpeg failed seek={seek:.0f}s {label} exit={r.returncode}: {err[-200:]}")
+            except subprocess.TimeoutExpired:
+                print(f"[thumbnails] timeout seek={seek:.0f}s {label} — {Path(video_path).name}")
+                out.unlink(missing_ok=True)
+            except Exception as e:
+                print(f"[thumbnails] error seek={seek:.0f}s {label}: {e}")
     return False
 
 

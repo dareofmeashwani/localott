@@ -88,7 +88,7 @@ def safe_dest(directory: Path, filename: str) -> Path:
 
 # ── public API ────────────────────────────────────────────────────────────────
 
-def prepare(filename: str, size: int) -> dict:
+def prepare(filename: str, size: int, subfolder: str = "") -> dict:
     """Register an upload entry before the bytes arrive. Returns the item dict."""
     safe = _safe_name(filename)
     item: dict = {
@@ -97,6 +97,7 @@ def prepare(filename: str, size: int) -> dict:
         "type":         "video",
         "title":        safe,
         "filename":     safe,
+        "subfolder":    subfolder,
         "status":       "queued",
         "progress":     0,
         "size_total":   size,
@@ -134,9 +135,13 @@ def update_progress(upload_id: str, done: int, total: int, speed: int = 0) -> No
 
 
 def finish(upload_id: str, file_path: str) -> None:
-    vid_id   = hashlib.md5(file_path.encode()).hexdigest()
-    dest_dir = str(Path(file_path).parent)
-    scanner.add_video_file(file_path, dest_dir)
+    import thumbnails  # deferred — avoids circular import at module init
+    vid_id    = hashlib.md5(file_path.encode()).hexdigest()
+    base_path = str(downloads_dir())
+    scanner.add_video_file(file_path, base_path)
+    out = thumbnails.THUMB_DIR / f"{vid_id}.jpg"
+    if not out.exists():
+        thumbnails.extract_bg(vid_id, file_path, out)
     with _lock:
         item = next((i for i in _queue if i["id"] == upload_id), None)
         if item:

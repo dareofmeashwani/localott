@@ -17,6 +17,14 @@ _observer: Observer | None = None
 _current_paths: list[str] = []
 
 
+def _queue_thumbnail(file_path: str) -> None:
+    import thumbnails  # deferred — avoids circular import at module init
+    vid_id = scanner.file_to_id(file_path)
+    out = thumbnails.THUMB_DIR / f"{vid_id}.jpg"
+    if not out.exists():
+        thumbnails.extract_bg(vid_id, file_path, out)
+
+
 class _VideoHandler(FileSystemEventHandler):
     def __init__(self, base_path: str):
         self.base_path = base_path
@@ -31,6 +39,7 @@ class _VideoHandler(FileSystemEventHandler):
             if scanner.add_video_file(event.src_path, self.base_path):
                 print(f"[watcher] + {event.src_path}")
                 metadata.save(scanner.get_db(), _current_paths)
+                _queue_thumbnail(event.src_path)
         except Exception as e:
             print(f"[watcher] on_created error: {e}")
 
@@ -54,6 +63,7 @@ class _VideoHandler(FileSystemEventHandler):
                 if self._is_video(event.dest_path):
                     scanner.add_video_file(event.dest_path, self.base_path)
                     changed = True
+                    _queue_thumbnail(event.dest_path)
             if changed:
                 print(f"[watcher] mv {event.src_path} → {event.dest_path}")
                 metadata.save(scanner.get_db(), _current_paths)

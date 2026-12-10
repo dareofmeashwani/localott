@@ -97,7 +97,8 @@ export const api = {
   deleteDownload:       (id) => del(`/api/downloads/${id}`),
 
   // Uploads
-  prepareUploads: (files) => post('/api/uploads/prepare', { files }),
+  prepareUploads: (files, subfolder = '') => post('/api/uploads/prepare', { files, subfolder }),
+  listUploadFolders: () => get('/api/uploads/folders'),
   uploadFile: (uploadId, file, onProgress) => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     if (onProgress) {

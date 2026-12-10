@@ -36,6 +36,8 @@ export default function Navbar({ onSettings, onProfiles }) {
   const [upFiles, setUpFiles]           = useState([])
   const [upSubmitting, setUpSubmitting] = useState(false)
   const [upError, setUpError]           = useState('')
+  const [upFolder, setUpFolder]         = useState('')
+  const [upFolders, setUpFolders]       = useState([])
   const upInputRef = useRef(null)
   const dlMenuRef = useRef(null)
 
@@ -141,9 +143,10 @@ export default function Navbar({ onSettings, onProfiles }) {
     setUpSubmitting(true); setUpError('')
     try {
       const { items } = await api.prepareUploads(
-        upFiles.map(f => ({ name: f.name, size: f.size }))
+        upFiles.map(f => ({ name: f.name, size: f.size })),
+        upFolder,
       )
-      setUpDialogOpen(false); setUpFiles([])
+      setUpDialogOpen(false); setUpFiles([]); setUpFolder('')
       navigate('/downloads')
       // Upload sequentially in background — fetch continues after navigation
       ;(async () => {
@@ -154,7 +157,7 @@ export default function Navbar({ onSettings, onProfiles }) {
     } catch (e) {
       setUpError(e.message || 'Failed to start upload')
     } finally { setUpSubmitting(false) }
-  }, [upFiles, navigate])
+  }, [upFiles, upFolder, navigate])
 
   const isActive = (path) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path)
@@ -220,7 +223,11 @@ export default function Navbar({ onSettings, onProfiles }) {
                 <button className={styles.dlMenuItem} style={{'--i':3}} onClick={() => { setDlMenuOpen(false); setDlDialogOpen(true) }}>
                   <LinkIcon /> Direct link
                 </button>
-                <button className={styles.dlMenuItem} style={{'--i':4}} onClick={() => { setDlMenuOpen(false); setUpDialogOpen(true) }}>
+                <button className={styles.dlMenuItem} style={{'--i':4}} onClick={() => {
+                  setDlMenuOpen(false)
+                  setUpDialogOpen(true)
+                  api.listUploadFolders().then(r => setUpFolders(r.folders || [])).catch(() => {})
+                }}>
                   <UploadIcon /> Upload video
                 </button>
               </div>
@@ -400,12 +407,12 @@ export default function Navbar({ onSettings, onProfiles }) {
 
       {/* ── Upload dialog ─────────────────────────────────────────────── */}
       {upDialogOpen && (
-        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && (setUpDialogOpen(false), setUpFiles([]), setUpError(''))}>
+        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && (setUpDialogOpen(false), setUpFiles([]), setUpFolder(''), setUpError(''))}>
           <div className={styles.dlDialog}>
             <div className={styles.dlDialogHead}>
               <UploadIcon size={18} />
               <span>Upload videos</span>
-              <button className={styles.dlPanelClose} onClick={() => { setUpDialogOpen(false); setUpFiles([]); setUpError('') }}><CloseIcon /></button>
+              <button className={styles.dlPanelClose} onClick={() => { setUpDialogOpen(false); setUpFiles([]); setUpFolder(''); setUpError('') }}><CloseIcon /></button>
             </div>
             <div className={styles.dlDialogBody}>
               <div
@@ -451,10 +458,24 @@ export default function Navbar({ onSettings, onProfiles }) {
                   ))}
                 </ul>
               )}
+              <div className={styles.upFolderRow}>
+                <label className={styles.dlLabel}>Save to</label>
+                <select
+                  className={styles.upFolderSelect}
+                  value={upFolder}
+                  onChange={e => setUpFolder(e.target.value)}
+                >
+                  <option value="">/ (root downloads folder)</option>
+                  {upFolders.map(f => (
+                    <option key={f} value={f}>{f.replace(/\\/g, '/')}</option>
+                  ))}
+                </select>
+              </div>
               {upError && <p className={styles.dlErrMsg}>{upError}</p>}
               {upFiles.length > 0 && (
                 <p className={styles.dlHint}>
-                  {upFiles.length} file{upFiles.length !== 1 ? 's' : ''} selected · uploaded sequentially to your library.
+                  {upFiles.length} file{upFiles.length !== 1 ? 's' : ''} selected
+                  {upFolder ? ` · saving to /${upFolder}` : ' · saving to root downloads folder'}
                 </p>
               )}
             </div>

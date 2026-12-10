@@ -987,16 +987,33 @@ def renumber_playlist_download(item_id: str):
 
 # ── file uploads ──────────────────────────────────────────────────────────────
 
+@app.get("/api/uploads/folders")
+def list_upload_folders():
+    """Return the downloads root and all subdirectories (up to 3 levels deep)."""
+    base = uploader.downloads_dir()
+    folders = []
+    try:
+        for p in sorted(base.rglob("*")):
+            if p.is_dir():
+                rel = p.relative_to(base)
+                if len(rel.parts) <= 3:
+                    folders.append(str(rel))
+    except Exception:
+        pass
+    return {"root": str(base), "folders": folders}
+
+
 class PrepareUploadFile(BaseModel):
     name: str
     size: int
 
 class PrepareUploadBody(BaseModel):
     files: list[PrepareUploadFile]
+    subfolder: str = ""
 
 @app.post("/api/uploads/prepare")
 def prepare_uploads(body: PrepareUploadBody):
-    items = [uploader.prepare(f.name, f.size) for f in body.files]
+    items = [uploader.prepare(f.name, f.size, body.subfolder) for f in body.files]
     return {"items": items}
 
 
@@ -1007,6 +1024,13 @@ async def handle_upload(upload_id: str, request: Request):
         raise HTTPException(404, "Upload entry not found")
 
     dest_dir = uploader.downloads_dir()
+    subfolder = (item.get("subfolder") or "").strip()
+    if subfolder:
+        candidate = (dest_dir / subfolder).resolve()
+        # Path-traversal guard: must stay inside the downloads root
+        if str(candidate).startswith(str(dest_dir.resolve())):
+            dest_dir = candidate
+            dest_dir.mkdir(parents=True, exist_ok=True)
 
     dest      = uploader.safe_dest(dest_dir, item["filename"])
     total     = item["size_total"]

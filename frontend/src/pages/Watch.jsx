@@ -375,6 +375,7 @@ export default function Watch() {
   return (
     <main className={`page ${styles.page}`}>
       <div className={styles.playerWrap}>
+        <div className={styles.playerSizer}>
         {src ? (
           <MediaPlayer
             ref={playerRef}
@@ -498,22 +499,21 @@ export default function Watch() {
           </div>
         )}
 
-        {/* "Are you still watching?" gate (long videos) */}
         {stillWatching && (
           <div className={styles.swOverlay}>
             <div className={styles.resumeBox}>
               <div className={styles.resumeIcon}>👀</div>
               <p className={styles.resumeText}>
-                {stillWatching === 'paused'
+                {stillWatching === ‘paused’
                   ? <>Paused — we didn’t detect any activity.<br/>Ready to keep watching?</>
                   : <>Are you still watching?</>}
               </p>
               <div className={styles.resumeActions}>
                 <button className={styles.resumeBtn} onClick={confirmStillWatching}>
-                  {stillWatching === 'paused' ? 'Resume' : "I'm still watching"}
+                  {stillWatching === ‘paused’ ? ‘Resume’ : "I’m still watching"}
                 </button>
               </div>
-              {stillWatching === 'prompt' && swCountdown !== null && (
+              {stillWatching === ‘prompt’ && swCountdown !== null && (
                 <div className={styles.countdownBar}>
                   <div
                     className={styles.countdownFill}
@@ -525,6 +525,7 @@ export default function Watch() {
             </div>
           </div>
         )}
+        </div>{/* playerSizer */}
       </div>
 
       {/* Playlist tray */}
