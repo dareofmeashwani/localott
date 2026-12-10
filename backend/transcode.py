@@ -328,19 +328,33 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     # -ss before -i = fast 0-based input seek; -t 6 captures exactly one segment.
     # -output_ts_offset shifts muxed timestamps so hls.js sees one continuous
     # timeline instead of each segment restarting at 0 (which causes stalls).
+    #
+    # h264_v4l2m2m (RPi hardware encoder) requires dimensions that are multiples
+    # of 16. Many MKV rips have heights like 1076, 818, 1038, etc. which are not
+    # 16-aligned and cause the hardware encoder to fail. We use a scale filter to
+    # crop down to the nearest 16-aligned size (visually imperceptible change).
+    need_align = (_VENC == "h264_v4l2m2m")
+    _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p"
+
+    cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+
     if burn_sub is not None:
-        cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
-        cmd += ["-filter_complex", f"[0:v:0][0:s:{burn_sub}]overlay[vo]",
+        if need_align:
+            vf = f"[0:v:0][0:s:{burn_sub}]overlay[_ov];[_ov]{_ALIGN}[vo]"
+        else:
+            vf = f"[0:v:0][0:s:{burn_sub}]overlay[vo]"
+        cmd += ["-filter_complex", vf,
                 "-map", "[vo]", "-map", f"0:a:{audio_idx}?"]
     else:
-        cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
         cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?"]
+        if need_align:
+            cmd += ["-vf", _ALIGN]
 
     if _VENC == "libx264":
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-g", "180", "-keyint_min", "180", "-sc_threshold", "0"]
     elif _VENC == "h264_v4l2m2m":
-        # Raspberry Pi V4L2 M2M hardware encoder: much faster than libx264.
+        # RPi V4L2 M2M hardware encoder: much faster than libx264.
         # Bitrate-controlled (no CRF); shorter GOP keeps seek accuracy sharp.
         cmd += ["-c:v", "h264_v4l2m2m", "-b:v", bv, "-g", "60"]
     else:
@@ -388,6 +402,7 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
             if tmp.exists():
                 tmp.unlink()
             err = r.stderr.decode("utf-8", "ignore")[:500] if r.stderr else ""
+            print(f"[transcode] ffmpeg failed {video_id} seg{n} rc={r.returncode}: {err}")
             raise RuntimeError(f"ffmpeg segment failed: {err}")
         os.replace(tmp, out)
 

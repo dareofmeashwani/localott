@@ -669,6 +669,8 @@ async def stream_info(video_id: str):
         return await run_in_threadpool(transcode.probe, video_id)
     except FileNotFoundError:
         raise HTTPException(404, "Video not found")
+    except Exception as exc:
+        raise HTTPException(500, f"probe failed: {exc}")
 
 
 @app.get("/api/stream/{video_id}/hls/{variant}/index.m3u8")
