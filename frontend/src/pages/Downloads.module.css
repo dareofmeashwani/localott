@@ -137,7 +137,32 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
+.urlRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+.copyLinkBtn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(255,255,255,0.07);
+  background: transparent;
+  color: var(--text3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.card:hover .copyLinkBtn { opacity: 1; }
+.copyLinkBtn:hover { background: var(--bg3); color: var(--text2); }
 
 /* ── Status badge ──────────────────────────────────────────────────── */
 .badge {
@@ -333,6 +358,28 @@
 .trCard { border-color: rgba(20,184,166,0.2); }
 .trCardActive { border-color: rgba(20,184,166,0.4); box-shadow: 0 0 0 3px rgba(20,184,166,0.07); }
 .trIcon { color: #2dd4bf; background: rgba(20,184,166,0.1); border: 1px solid rgba(20,184,166,0.2); }
+
+/* ── aria2 direct download card (HTTP / FTP / Metalink) ───────────── */
+.a2Card { border-color: rgba(59,130,246,0.2); }
+.a2CardActive { border-color: rgba(59,130,246,0.4); box-shadow: 0 0 0 3px rgba(59,130,246,0.07); }
+.a2Icon { color: #60a5fa; background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.2); }
+.a2TitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.a2Badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(59,130,246,0.12);
+  color: #60a5fa;
+  border: 1px solid rgba(59,130,246,0.22);
+  flex-shrink: 0;
+}
+.progressA2 { background: linear-gradient(90deg, #1d4ed8, #60a5fa); }
 .trTitleRow {
   display: flex;
   align-items: center;

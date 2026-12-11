@@ -384,15 +384,16 @@ export default function Navbar({ onSettings, onProfiles }) {
                 className={`${styles.dlInput} ${styles.dlTextarea}`}
                 value={dlUrl}
                 onChange={e => { setDlUrl(e.target.value); setDlError('') }}
-                placeholder={"https://example.com/video.mp4\nhttps://example.com/another.mkv\nPaste several, separated by new lines, commas, or ;"}
+                placeholder={"https://example.com/video.mp4\nftp://files.example.com/movie.mkv\n/path/to/file.metalink\nSeparate multiple with new lines, commas, or ;"}
                 autoFocus
                 rows={4}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleDownload() }}
               />
               {dlError && <p className={styles.dlErrMsg}>{dlError}</p>}
               <p className={styles.dlHint}>
-                Paste one or more video URLs — separate them with new lines, commas, or semicolons.
-                Files are saved to <code>backend/downloads/</code> and automatically added to your library.
+                Supports HTTP, HTTPS, FTP, and Metalink (<code>.metalink</code> / <code>.meta4</code> file paths).
+                Downloads use <strong>aria2</strong> with up to 16 parallel connections for maximum speed.
+                Files are saved to <code>downloads/</code> and added to your library automatically.
               </p>
             </div>
             <div className={styles.dlDialogFoot}>

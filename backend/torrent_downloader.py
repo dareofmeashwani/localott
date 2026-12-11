@@ -1,16 +1,21 @@
 """
-Torrent downloader using aria2c JSON-RPC.
+Universal aria2c downloader — BitTorrent, HTTP, HTTPS, FTP and Metalink.
 
-Supports:
-  • Magnet URIs  (magnet:?xt=...)
-  • .torrent file paths
+Supported inputs:
+  • magnet:?xt=...     → BitTorrent via DHT/trackers
+  • /path/to/file.torrent  → BitTorrent
+  • http(s)://...      → HTTP/HTTPS  (up to 16 parallel connections)
+  • ftp://...          → FTP
+  • /path/to/file.metalink / .meta4 → Metalink
 
 aria2c is launched as a local daemon on first use.
 Progress is polled from the RPC endpoint every 2 seconds.
 Requires: aria2c — install with `brew install aria2` or `apt install aria2`.
 """
 import base64
+import hashlib
 import json
+import scanner
 import threading
 import time
 import uuid
@@ -31,6 +36,25 @@ def _downloads_dir() -> Path:
     d = storage.download_dir() / "torrents"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _http_downloads_dir() -> Path:
+    """Download dir for HTTP/FTP/Metalink — same root as other downloaders."""
+    d = storage.download_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _classify_url(url: str) -> str:
+    """Return 'torrent', 'metalink', 'ftp', or 'http'."""
+    low = url.lower()
+    if url.startswith("magnet:") or low.endswith(".torrent"):
+        return "torrent"
+    if low.endswith(".metalink") or low.endswith(".meta4"):
+        return "metalink"
+    if low.startswith("ftp://"):
+        return "ftp"
+    return "http"  # http:// and https://
 
 _RPC_PORT = 6880
 _RPC_URL = f"http://127.0.0.1:{_RPC_PORT}/jsonrpc"
@@ -102,13 +126,15 @@ _load()
 # ── public API ────────────────────────────────────────────────────────────────
 
 def add(url: str) -> dict:
-    """Queue a magnet URI or .torrent file path for download."""
+    """Queue any aria2c-supported URL: magnet, .torrent, http(s), ftp, metalink."""
+    kind = _classify_url(url)
+    is_torrent = (kind == "torrent")
     item: dict = {
         "id":               "tr_" + str(uuid.uuid4())[:8],
-        "source":           "torrent",
+        "source":           "torrent" if is_torrent else "aria2",
         "url":              url,
         "title":            _extract_title(url),
-        "type":             "torrent",
+        "type":             kind,
         "status":           "queued",
         "progress":         0,
         "size_total":       0,
@@ -117,7 +143,9 @@ def add(url: str) -> dict:
         "upload_speed_bps": 0,
         "seeds":            0,
         "peers":            0,
+        "connections":      0,
         "eta_seconds":      None,
+        "filename":         None,
         "files":            [],
         "error":            None,
         "added_at":         datetime.now().isoformat(),
@@ -254,6 +282,10 @@ def _ensure_aria2c() -> bool:
                 "--allow-overwrite=true",
                 "--auto-file-renaming=false",
                 "--max-concurrent-downloads=5",
+                # ── HTTP/FTP performance ───────────────────────────────────
+                "--max-connection-per-server=16",  # parallel connections per HTTP server
+                "--split=16",                      # split each file into up to 16 pieces
+                "--min-split-size=1M",             # don't split files under 1 MB
                 # ── BitTorrent peer discovery ──────────────────────────────
                 "--file-allocation=none",
                 "--enable-dht=true",
@@ -286,23 +318,40 @@ def _ensure_aria2c() -> bool:
 
 def _submit_item(item: dict) -> None:
     """Add a queued item to aria2c and record its GID."""
-    url = item["url"]
-    opts = {"dir": str(_downloads_dir()), "seed-time": "0"}
+    url  = item["url"]
+    kind = item.get("type", "torrent")
+    dest = str(_downloads_dir() if kind == "torrent" else _http_downloads_dir())
+    opts: dict = {"dir": dest}
+    if kind == "torrent":
+        opts["seed-time"] = "0"
+
     try:
         if url.startswith("magnet:"):
             gid = _rpc("aria2.addUri", [[url], opts])
-        else:
+            initial_status = "metadata"
+        elif kind == "torrent":
             path = Path(url)
             if not path.exists():
                 raise FileNotFoundError(f"Torrent file not found: {path}")
             content = path.read_bytes()
             gid = _rpc("aria2.addTorrent", [base64.b64encode(content).decode(), [], opts])
+            initial_status = "downloading"
+        elif kind == "metalink":
+            path = Path(url)
+            if not path.exists():
+                raise FileNotFoundError(f"Metalink file not found: {path}")
+            content = path.read_bytes()
+            gid = _rpc("aria2.addMetalink", [base64.b64encode(content).decode(), opts])
+            initial_status = "downloading"
+        else:  # http / ftp
+            gid = _rpc("aria2.addUri", [[url], opts])
+            initial_status = "downloading"
 
         with _lock:
             for i in _queue:
                 if i["id"] == item["id"]:
-                    i["gid"] = gid
-                    i["status"] = "metadata"
+                    i["gid"]    = gid
+                    i["status"] = initial_status
                     break
 
     except Exception as e:
@@ -327,41 +376,55 @@ def _apply_status(item_id: str, st: dict) -> bool:
     pct     = round(done / total * 100) if total > 0 else 0
     name    = ((st.get("bittorrent") or {}).get("info") or {}).get("name")
     # When a magnet's metadata download finishes, aria2c starts a *separate*
-    # download (a new GID, reported here) for the actual file content.
+    # download (a new GID) for the actual file content.
     followed = st.get("followedBy") or []
     files   = [
         {"name": Path(f.get("path", "")).name,
+         "path": f.get("path", ""),
          "size": int(f.get("length", 0)),
          "done": int(f.get("completedLength", 0))}
         for f in st.get("files", [])
     ]
 
     terminal = False
+    completed_item = None
+
     with _lock:
         for item in _queue:
             if item["id"] != item_id:
                 continue
+            kind = item.get("type", "torrent")
+
+            # For HTTP/FTP/Metalink, extract filename from files list once known
+            if kind != "torrent" and files:
+                first = files[0]["name"]
+                if first and not item.get("filename"):
+                    item["filename"] = first
+                if first and (not item["title"] or item["title"] == item["url"]):
+                    item["title"] = first
+
             if name and (item["title"] == item["url"] or item["status"] == "metadata"):
                 item["title"] = name
-            # Magnet metadata resolved → follow the spawned content GID instead
-            # of treating this (metadata-only) download as the finished torrent.
+
+            # Magnet metadata resolved → follow the spawned content GID
             if followed:
-                item["gid"]    = followed[0]
-                item["status"] = "metadata"
+                item["gid"]      = followed[0]
+                item["status"]   = "metadata"
                 item["progress"] = 0
                 break
+
             if aria_st == "active":
                 item.update(
                     status="downloading",
                     size_total=total, size_done=done,
                     speed_bps=speed, upload_speed_bps=upload,
-                    seeds=seeds, peers=conns,
+                    seeds=seeds, peers=conns, connections=conns,
                     eta_seconds=eta, progress=pct,
                     files=files,
                 )
             elif aria_st in ("waiting", "paused"):
-                if item["status"] == "metadata":
-                    pass  # still waiting for metadata
+                if item["status"] not in ("metadata",):
+                    item["status"] = "queued"
             elif aria_st == "complete":
                 item.update(
                     status="done", progress=100,
@@ -369,6 +432,8 @@ def _apply_status(item_id: str, st: dict) -> bool:
                     eta_seconds=None, files=files,
                     completed_at=datetime.now().isoformat(),
                 )
+                if kind != "torrent":
+                    completed_item = (item, files, kind)
                 terminal = True
             elif aria_st == "error":
                 item.update(
@@ -378,7 +443,27 @@ def _apply_status(item_id: str, st: dict) -> bool:
                 terminal = True
             break
 
+    # Register completed HTTP/FTP/Metalink files in the library (outside lock)
+    if completed_item:
+        _register_aria2_files(*completed_item)
+
     return terminal
+
+
+def _register_aria2_files(item: dict, files: list[dict], kind: str) -> None:
+    """Add completed HTTP/FTP/Metalink download files to the video library."""
+    dest_dir = str(_http_downloads_dir())
+    for f in files:
+        path = f.get("path", "")
+        if not path:
+            continue
+        try:
+            if Path(path).exists():
+                vid_id = hashlib.md5(path.encode()).hexdigest()
+                item["video_id"] = vid_id
+                scanner.add_video_file(path, dest_dir)
+        except Exception as e:
+            print(f"[aria2] register {path}: {e}")
 
 
 # ── poll thread ───────────────────────────────────────────────────────────────
@@ -440,7 +525,7 @@ def _run_poll():
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 def _extract_title(url: str) -> str:
-    """Best-effort human-readable title from a magnet URI or file path."""
+    """Best-effort human-readable title from any supported URL."""
     if url.startswith("magnet:"):
         qs = url.split("?", 1)[-1]
         params = dict(urllib.parse.parse_qsl(qs))
@@ -450,6 +535,13 @@ def _extract_title(url: str) -> str:
         if "btih:" in xt:
             hash_ = xt.split("btih:")[-1][:12].upper()
             return f"Torrent {hash_}…"
-    else:
-        return Path(url).stem or url
+    # For all other types (HTTP, FTP, .torrent file, .metalink) extract the
+    # filename from the path component of the URL.
+    path_part = url.split("?")[0].rstrip("/")
+    name = path_part.split("/")[-1]
+    if name:
+        try:
+            return urllib.parse.unquote_plus(name)
+        except Exception:
+            return name
     return url[:80]

@@ -132,6 +132,8 @@ export default function Downloads() {
               ? <YouTubeCard key={d.id} d={d} idx={i} onDelete={handleDelete} onRetry={handleRetry} onRetrySub={handleRetrySub} onRenumber={handleRenumber} navigate={navigate} />
               : d.source === 'torrent'
               ? <TorrentCard key={d.id} d={d} idx={i} onDelete={handleDelete} onRetry={handleRetry} />
+              : d.source === 'aria2'
+              ? <Aria2Card key={d.id} d={d} idx={i} onDelete={handleDelete} onRetry={handleRetry} navigate={navigate} />
               : d.source === 'upload'
               ? <UploadCard key={d.id} d={d} idx={i} onDelete={handleDelete} navigate={navigate} />
               : <DownloadCard key={d.id} d={d} idx={i} onDelete={handleDelete} onRetry={handleRetry} navigate={navigate} />
@@ -161,7 +163,10 @@ function DownloadCard({ d, idx = 0, onDelete, onRetry, navigate }) {
         </div>
         <div className={styles.cardInfo}>
           <span className={styles.filename}>{d.filename}</span>
-          <span className={styles.url}>{d.url}</span>
+          <span className={styles.urlRow}>
+            <span className={styles.url}>{d.url}</span>
+            <CopyLinkButton url={d.url} />
+          </span>
         </div>
         <span className={`${styles.badge} ${styles['badge_' + d.status]}`}>{d.status}</span>
         {isDone && d.video_id && (
@@ -249,7 +254,10 @@ function YouTubeCard({ d, idx = 0, onDelete, onRetry, onRetrySub, onRenumber, na
             <span className={styles.filename}>{d.title !== d.url ? d.title : 'YouTube'}</span>
             <span className={styles.ytBadge}>{isPlaylist ? `Playlist · ${d.total_count} videos` : 'Video'}</span>
           </div>
-          <span className={styles.url}>{d.url}</span>
+          <span className={styles.urlRow}>
+            <span className={styles.url}>{d.url}</span>
+            <CopyLinkButton url={d.url} />
+          </span>
         </div>
         <span className={`${styles.badge} ${styles['badge_' + statusLabel]}`}>{statusLabel}</span>
         {singleVideoId && (
@@ -433,6 +441,112 @@ function UploadCard({ d, idx = 0, onDelete, navigate }) {
   )
 }
 
+// ── aria2 direct download card (HTTP / HTTPS / FTP / Metalink) ───────────────
+
+function Aria2Card({ d, idx = 0, onDelete, onRetry, navigate }) {
+  const isActive   = d.status === 'downloading'
+  const isDone     = d.status === 'done'
+  const isError    = d.status === 'error'
+  const isQueued   = d.status === 'queued'
+  const isMetalink = d.type === 'metalink'
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => { if (isActive && isMetalink) setExpanded(true) }, [isActive, isMetalink])
+
+  const proto = { http: 'HTTP', ftp: 'FTP', metalink: 'METALINK' }[d.type] ?? 'HTTP'
+
+  return (
+    <div className={`${styles.card} ${styles.a2Card} ${isActive ? styles.a2CardActive : ''}`} style={{ '--i': idx }}>
+      <div className={styles.cardTop}>
+        <div className={`${styles.cardIcon} ${styles.a2Icon}`}>
+          {isDone   ? <DoneIcon />    :
+           isError  ? <ErrorIcon />   :
+           isActive ? <SpinnerIcon /> :
+                      <LinkIcon />}
+        </div>
+        <div className={styles.cardInfo}>
+          <div className={styles.a2TitleRow}>
+            <span className={styles.filename} title={d.title}>
+              {d.title !== d.url ? d.title : (d.filename || d.url)}
+            </span>
+            <span className={styles.a2Badge}>{proto}</span>
+          </div>
+          <span className={styles.urlRow}>
+            <span className={styles.url}>{d.url}</span>
+            <CopyLinkButton url={d.url} />
+          </span>
+        </div>
+        <span className={`${styles.badge} ${styles['badge_' + d.status]}`}>{d.status}</span>
+        {isDone && d.video_id && (
+          <button className={styles.playBtn} onClick={() => navigate(`/watch/${d.video_id}`)} title="Play">
+            <PlayIcon />
+          </button>
+        )}
+        {isError && (
+          <button className={styles.retryBtn} onClick={() => onRetry(d.id)} title="Retry">
+            <RetryIcon />
+          </button>
+        )}
+        {isMetalink && d.files?.length > 0 && (
+          <button className={styles.expandBtn} onClick={() => setExpanded(e => !e)} title={expanded ? 'Collapse' : 'Files'}>
+            <ChevronIcon open={expanded} />
+          </button>
+        )}
+        <button
+          className={`${styles.deleteBtn} ${isActive ? styles.deleteBtnCancel : ''}`}
+          onClick={() => onDelete(d.id)}
+          title={isActive ? 'Cancel' : 'Remove'}
+        >
+          <TrashIcon />
+        </button>
+      </div>
+
+      {(isActive || isDone) && (
+        <div className={styles.progressWrap}>
+          <div className={styles.progressTrack}>
+            <div
+              className={`${styles.progressFill} ${isDone ? styles.progressDone : styles.progressA2}`}
+              style={{ width: `${d.progress}%` }}
+            />
+          </div>
+          <span className={styles.percent}>{d.progress}%</span>
+        </div>
+      )}
+
+      <div className={styles.cardMeta}>
+        {isActive && (
+          <>
+            <MetaChip>{fmtBytes(d.size_done)}{d.size_total ? ` / ${fmtBytes(d.size_total)}` : ''}</MetaChip>
+            {d.speed_bps  > 0 && <MetaChip accent>{fmtBytes(d.speed_bps)}/s</MetaChip>}
+            {d.eta_seconds > 0 && <MetaChip>{fmtEta(d.eta_seconds)} left</MetaChip>}
+            {d.connections > 0 && <MetaChip>{d.connections} conn</MetaChip>}
+          </>
+        )}
+        {isDone && d.size_total > 0 && <MetaChip>{fmtBytes(d.size_total)}</MetaChip>}
+        {isDone && d.completed_at && <MetaChip>Completed {fmtRelative(d.completed_at)}</MetaChip>}
+        {isQueued && <MetaChip>Waiting in queue</MetaChip>}
+        {isError && <span className={styles.errMsg}>{d.error}</span>}
+        <MetaChip muted>Added {fmtRelative(d.added_at)}</MetaChip>
+      </div>
+
+      {expanded && d.files?.length > 0 && (
+        <div className={styles.trFiles}>
+          {d.files.map((f, i) => (
+            <div key={i} className={styles.trFile}>
+              <span className={styles.trFileName}>{f.name}</span>
+              <span className={styles.trFileSize}>{fmtBytes(f.size)}</span>
+              {f.size > 0 && (
+                <div className={styles.trFileBar}>
+                  <div className={styles.trFileBarFill} style={{ width: `${Math.round(f.done / f.size * 100)}%` }} />
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Torrent download card ─────────────────────────────────────────────────────
 
 function TorrentCard({ d, idx = 0, onDelete, onRetry }) {
@@ -457,7 +571,10 @@ function TorrentCard({ d, idx = 0, onDelete, onRetry }) {
             <span className={styles.filename} title={d.title}>{d.title}</span>
             <span className={styles.trBadge}>Torrent</span>
           </div>
-          <span className={styles.url}>{d.url.startsWith('magnet:') ? d.url.slice(0, 60) + '…' : d.url}</span>
+          <span className={styles.urlRow}>
+            <span className={styles.url}>{d.url.startsWith('magnet:') ? d.url.slice(0, 60) + '…' : d.url}</span>
+            <CopyLinkButton url={d.url} />
+          </span>
         </div>
         <span className={`${styles.badge} ${styles['badge_' + (isMetadata ? 'fetching' : d.status)]}`}>
           {isMetadata ? 'metadata' : d.status}
@@ -663,5 +780,33 @@ function RenumberIcon({ size = 14 }) {
       <polyline points="3 6 4 5 4 9"/>
       <path d="M3 14h2a1 1 0 0 1 0 2H3l2 3H3"/>
     </svg>
+  )
+}
+
+function LinkIcon({ size = 18 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+    </svg>
+  )
+}
+
+function CopyLinkButton({ url }) {
+  const [copied, setCopied] = useState(false)
+  const copy = (e) => {
+    e.stopPropagation()
+    navigator.clipboard?.writeText(url).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    })
+  }
+  return (
+    <button className={styles.copyLinkBtn} onClick={copy} title={copied ? 'Copied!' : 'Copy link'}>
+      {copied
+        ? <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+        : <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      }
+    </button>
   )
 }

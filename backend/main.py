@@ -885,7 +885,17 @@ def add_download(body: DownloadBody):
     if not links:
         raise HTTPException(400, "URL is required")
 
-    items = [downloader.add(u) for u in links]
+    items = []
+    for u in links:
+        low = u.lower()
+        # Route HTTP/HTTPS/FTP/Metalink through aria2 for multi-connection speed.
+        # Torrents and magnets also go through aria2 (via /api/downloads/torrent).
+        # Plain non-URL paths fall back to the direct downloader.
+        if (low.startswith(("http://", "https://", "ftp://"))
+                or low.endswith((".metalink", ".meta4"))):
+            items.append(torrent_downloader.add(u))
+        else:
+            items.append(downloader.add(u))
 
     dl_dir = str(downloader.downloads_dir())
     current_paths = storage.get_paths() or config.VIDEO_PATHS
@@ -935,8 +945,12 @@ def add_torrent_download(body: TorrentBody):
     url = body.url.strip()
     if not url:
         raise HTTPException(400, "URL is required")
-    if not (url.startswith("magnet:") or url.lower().endswith(".torrent")):
-        raise HTTPException(400, "Must be a magnet URI (magnet:?xt=...) or a .torrent file path")
+    low = url.lower()
+    if not (url.startswith("magnet:")
+            or low.endswith(".torrent")
+            or low.startswith(("http://", "https://", "ftp://"))
+            or low.endswith((".metalink", ".meta4"))):
+        raise HTTPException(400, "Must be a magnet URI, .torrent path, HTTP/FTP URL, or .metalink path")
     item = torrent_downloader.add(url)
     return item
 
