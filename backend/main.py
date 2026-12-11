@@ -36,6 +36,23 @@ def _active_paths() -> list[str]:
     return storage.get_paths() or config.VIDEO_PATHS
 
 
+# ── short-TTL in-memory caches ────────────────────────────────────────────────
+_BROWSE_TTL    = 10.0  # seconds
+_PLAYLIST_TTL  = 10.0
+
+_browse_cache:   dict[str, tuple[float, dict]] = {}   # path -> (ts, result)
+_playlist_cache: tuple[float, list] | None = None
+_playlist_lock = threading.Lock()
+
+
+def invalidate_list_caches() -> None:
+    """Clear browse + playlist caches (call after library changes)."""
+    global _playlist_cache
+    _browse_cache.clear()
+    with _playlist_lock:
+        _playlist_cache = None
+
+
 # ── lifespan ──────────────────────────────────────────────────────────────────
 
 @asynccontextmanager
@@ -273,17 +290,25 @@ def browse_fs(path: str = ""):
 @app.get("/api/browse")
 def browse_library(path: str = ""):
     """File-explorer browse of the video library (folders + video files only)."""
+    now = time.monotonic()
+    cached = _browse_cache.get(path)
+    if cached and (now - cached[0]) < _BROWSE_TTL:
+        return cached[1]
+
     configured     = _active_paths()
     configured_set = set(configured)
 
+    # Snapshot once — avoids repeated lock acquisition and list copies per subfolder.
+    all_vids = scanner.all_videos()
+
     def _has_videos(folder: Path) -> bool:
         prefix = str(folder) + os.sep
-        return any(v["path"].startswith(prefix) for v in scanner.all_videos())
+        return any(v["path"].startswith(prefix) for v in all_vids)
 
     def _has_direct_videos(folder: Path) -> bool:
         """True only when the folder itself (not a sub-folder) contains video files."""
         prefix = str(folder) + os.sep
-        for v in scanner.all_videos():
+        for v in all_vids:
             rest = v["path"][len(prefix):]
             if v["path"].startswith(prefix) and os.sep not in rest:
                 return True
@@ -296,7 +321,9 @@ def browse_library(path: str = ""):
             for p in configured
             if Path(p).is_dir() and _has_videos(Path(p))
         ]
-        return {"path": "", "parent": None, "entries": entries}
+        result = {"path": "", "parent": None, "entries": entries}
+        _browse_cache[path] = (now, result)
+        return result
 
     root = Path(path)
     if not root.exists() or not root.is_dir():
@@ -372,8 +399,10 @@ def browse_library(path: str = ""):
         [e for e in entries if e["type"] == "video"],
         key=lambda e: (e.get("title") or e.get("filename") or e.get("name") or "").lower(),
     )
-    return {"path": str(root), "parent": parent, "library_root": library_root,
-            "entries": folder_entries + video_entries}
+    result = {"path": str(root), "parent": parent, "library_root": library_root,
+              "entries": folder_entries + video_entries}
+    _browse_cache[path] = (now, result)
+    return result
 
 
 @app.delete("/api/browse")
@@ -437,6 +466,12 @@ def list_categories():
 
 @app.get("/api/playlists")
 def list_playlists():
+    global _playlist_cache
+    now = time.monotonic()
+    with _playlist_lock:
+        if _playlist_cache and (now - _playlist_cache[0]) < _PLAYLIST_TTL:
+            return {"playlists": _playlist_cache[1]}
+
     from collections import defaultdict
     active_set = set(_active_paths())
     by_dir: dict[str, list] = defaultdict(list)
@@ -452,6 +487,8 @@ def list_playlists():
     result.sort(
         key=lambda p: p.get("title", p.get("name", "")).lower(),
     )
+    with _playlist_lock:
+        _playlist_cache = (now, result)
     return {"playlists": result}
 
 
@@ -697,7 +734,8 @@ async def hls_segment(video_id: str, variant: str, n: int):
         raise HTTPException(404, "Not found")
     except Exception as exc:
         raise HTTPException(500, f"transcode failed: {exc}")
-    return FileResponse(str(path), media_type="video/mp2t")
+    return FileResponse(str(path), media_type="video/mp2t",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @app.get("/api/stream/{video_id}/subs/{sub_idx}.vtt")
@@ -708,7 +746,8 @@ async def hls_subtitle(video_id: str, sub_idx: int):
         raise HTTPException(404, "Not found")
     except Exception as exc:
         raise HTTPException(500, f"subtitle failed: {exc}")
-    return FileResponse(str(path), media_type="text/vtt")
+    return FileResponse(str(path), media_type="text/vtt",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @app.delete("/api/transcode-cache")
@@ -1078,7 +1117,12 @@ async def handle_upload(upload_id: str, request: Request):
 if _SERVE_SPA:
     _assets_dir = FRONTEND_DIR / "assets"
     if _assets_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+        class _ImmutableStaticFiles(StaticFiles):
+            async def get_response(self, path: str, scope):  # type: ignore[override]
+                resp = await super().get_response(path, scope)
+                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                return resp
+        app.mount("/assets", _ImmutableStaticFiles(directory=str(_assets_dir)), name="assets")
 
     @app.get("/{full_path:path}")
     def spa_fallback(full_path: str):

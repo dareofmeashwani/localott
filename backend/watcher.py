@@ -25,6 +25,14 @@ def _queue_thumbnail(file_path: str) -> None:
         thumbnails.extract_bg(vid_id, file_path, out)
 
 
+def _invalidate_caches() -> None:
+    try:
+        import main as _main  # deferred — avoids circular import at module init
+        _main.invalidate_list_caches()
+    except Exception:
+        pass
+
+
 class _VideoHandler(FileSystemEventHandler):
     def __init__(self, base_path: str):
         self.base_path = base_path
@@ -39,6 +47,7 @@ class _VideoHandler(FileSystemEventHandler):
             if scanner.add_video_file(event.src_path, self.base_path):
                 print(f"[watcher] + {event.src_path}")
                 metadata.save(scanner.get_db(), _current_paths)
+                _invalidate_caches()
                 _queue_thumbnail(event.src_path)
         except Exception as e:
             print(f"[watcher] on_created error: {e}")
@@ -50,6 +59,7 @@ class _VideoHandler(FileSystemEventHandler):
             if scanner.remove_video_by_path(event.src_path):
                 print(f"[watcher] - {event.src_path}")
                 metadata.save(scanner.get_db(), _current_paths)
+                _invalidate_caches()
         except Exception as e:
             print(f"[watcher] on_deleted error: {e}")
 
@@ -67,6 +77,7 @@ class _VideoHandler(FileSystemEventHandler):
             if changed:
                 print(f"[watcher] mv {event.src_path} → {event.dest_path}")
                 metadata.save(scanner.get_db(), _current_paths)
+                _invalidate_caches()
         except Exception as e:
             print(f"[watcher] on_moved error: {e}")
 

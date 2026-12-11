@@ -14,28 +14,51 @@ from paths import data_root
 _FILE = data_root() / "data" / "profiles.json"
 _lock = threading.Lock()
 
+_mem_cache: dict | None = None
+_mem_mtime: float = -1.0
+
 
 def _ensure_dir() -> None:
     _FILE.parent.mkdir(parents=True, exist_ok=True)
 
 
 def _read() -> dict:
-    """Read from disk. Caller must hold _lock."""
+    """Return profiles data, using the in-memory cache when the file is unchanged.
+    Caller must hold _lock."""
+    global _mem_cache, _mem_mtime
+    try:
+        mtime = _FILE.stat().st_mtime if _FILE.exists() else -1.0
+    except OSError:
+        mtime = -1.0
+    if _mem_cache is not None and mtime == _mem_mtime:
+        return _mem_cache
     if _FILE.exists():
         try:
-            return json.loads(_FILE.read_text())
+            data = json.loads(_FILE.read_text())
+            _mem_cache = data
+            _mem_mtime = mtime
+            return data
         except Exception as e:
             print(f"[profiles] Corrupt profiles file, resetting: {e}")
-    return {"profiles": {}}
+    empty: dict = {"profiles": {}}
+    _mem_cache = empty
+    _mem_mtime = -1.0
+    return empty
 
 
 def _write(data: dict) -> None:
-    """Atomically write to disk. Caller must hold _lock."""
+    """Atomically write to disk and update the in-memory cache. Caller must hold _lock."""
+    global _mem_cache, _mem_mtime
     _ensure_dir()
     tmp = _FILE.with_suffix(".tmp")
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False))
         tmp.replace(_FILE)
+        _mem_cache = data
+        try:
+            _mem_mtime = _FILE.stat().st_mtime
+        except OSError:
+            _mem_mtime = -1.0
     except Exception as e:
         tmp.unlink(missing_ok=True)
         print(f"[profiles] Failed to save: {e}")

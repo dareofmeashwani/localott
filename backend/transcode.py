@@ -57,6 +57,40 @@ _IMAGE_SUBS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvdsub", "pgssub",
 _probe_cache: dict[str, dict] = {}
 _probe_lock = threading.Lock()
 
+# ── probe cache disk persistence ─────────────────────────────────────────────
+_PROBE_CACHE_FILE = paths.data_root() / "data" / "probe_cache.json"
+
+
+def _load_probe_cache() -> None:
+    """Load persisted probe results from disk into the in-memory cache."""
+    try:
+        if _PROBE_CACHE_FILE.exists():
+            data = json.loads(_PROBE_CACHE_FILE.read_text())
+            if isinstance(data, dict):
+                with _probe_lock:
+                    _probe_cache.update(data)
+                print(f"[transcode] Loaded {len(data)} probe entries from cache")
+    except Exception as e:
+        print(f"[transcode] Could not load probe cache: {e}")
+
+
+def _save_probe_cache_bg() -> None:
+    """Write the current probe cache to disk in a background thread."""
+    def _run():
+        try:
+            with _probe_lock:
+                snapshot = dict(_probe_cache)
+            tmp = _PROBE_CACHE_FILE.with_suffix(".tmp")
+            _PROBE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(snapshot, ensure_ascii=False))
+            tmp.replace(_PROBE_CACHE_FILE)
+        except Exception:
+            pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
+_load_probe_cache()
+
 _seg_locks: dict[str, threading.Lock] = {}
 _seg_locks_guard = threading.Lock()
 _ff_semaphore = threading.Semaphore(3)   # cap simultaneous ffmpeg processes
@@ -270,6 +304,7 @@ def probe(video_id: str) -> dict:
     info = _build_info(video_id, path, video.get("extension", ""))
     with _probe_lock:
         _probe_cache[video_id] = {"mtime": mtime, "info": info}
+    _save_probe_cache_bg()
     return info
 
 
@@ -578,6 +613,10 @@ def clear_all() -> int:
                 pass
     with _probe_lock:
         _probe_cache.clear()
+    try:
+        _PROBE_CACHE_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
     return count
 
 

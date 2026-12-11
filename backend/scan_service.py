@@ -57,9 +57,14 @@ def _preload_durations() -> None:
 def preload_bg() -> None:
     """Kick off thumbnail pre-generation and duration loading in background threads."""
     import thumbnails  # deferred import to avoid circular dependency at module init
+    import main as _main  # deferred to avoid circular import at module init
 
     thumbnails.pregenerate_bg()
     threading.Thread(target=_preload_durations, daemon=True).start()
+    try:
+        _main.invalidate_list_caches()
+    except Exception:
+        pass
 
 
 # ── scan entry points ─────────────────────────────────────────────────────────
