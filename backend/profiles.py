@@ -84,16 +84,39 @@ def save_progress(profile_id: str, video_id: str, position: float, duration: flo
         data = _read()
         if profile_id not in data.get("profiles", {}):
             raise ValueError("Profile not found")
-        completed = duration > 0 and (position / duration) >= 0.9
+
+        profile = data["profiles"][profile_id]
+        progress = profile.setdefault("progress", {})
+
+        # 1. Never track short videos (< 5 minutes).
+        if duration > 0 and duration < 300:
+            return {}
+
+        pct = position / duration if duration > 0 else 0
+
+        # 2 & 3. Video is essentially done (≥97% watched) or already marked
+        #         completed — delete any stored progress and return.
+        if pct >= 0.97:
+            progress.pop(video_id, None)
+            _write(data)
+            return {}
+
+        completed = pct >= 0.9
         entry = {
             "position":   round(position, 2),
             "duration":   round(duration, 2),
-            "percent":    round((position / duration * 100) if duration > 0 else 0),
+            "percent":    round(pct * 100),
             "completed":  completed,
             "updated_at": datetime.now().isoformat(),
         }
-        profile = data["profiles"][profile_id]
-        profile.setdefault("progress", {})[video_id] = entry
+
+        # If already completed, remove rather than re-save.
+        if completed:
+            progress.pop(video_id, None)
+            _write(data)
+            return {}
+
+        progress[video_id] = entry
         # Un-hide from CW when the user watches again
         hidden = profile.setdefault("hidden_cw", [])
         if video_id in hidden:
