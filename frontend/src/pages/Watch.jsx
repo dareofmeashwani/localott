@@ -200,21 +200,34 @@ export default function Watch() {
     setMedia(el)
   }, [])
 
-  // Re-enter fullscreen when auto-advancing from a fullscreen session
+  // Re-enter fullscreen when auto-advancing from a fullscreen session.
+  // We listen on the 'play' event (fired by autoPlay) rather than
+  // 'loadedmetadata': browsers allow requestFullscreen() from an active-
+  // playback context, whereas loadedmetadata fires before play and is
+  // outside any recognised gesture/media context on most desktop engines.
   const startFullscreen = location.state?.startFullscreen ?? false
   useEffect(() => {
     if (!startFullscreen || !media) return
-    const enterFs = () => {
-      const el = videoRef.current
-      if (!el) return
-      ;(el.requestFullscreen ?? el.webkitRequestFullscreen)?.call(el)
+    let claimed = false
+    const tryEnter = () => {
+      if (claimed) return
+      claimed = true
+      // Prefer the player container so Vidstack's controls are inside FS
+      const container = playerRef.current ?? videoRef.current
+      ;(container?.requestFullscreen ?? container?.webkitRequestFullscreen)
+        ?.call(container)
+        ?.catch?.(() => {
+          // Container failed — fall back to raw <video>
+          const el = videoRef.current
+          ;(el?.requestFullscreen ?? el?.webkitRequestFullscreen)?.call(el)?.catch?.(() => {})
+        })
     }
-    // If metadata is already there, go immediately; otherwise wait for it
-    if (media.readyState >= 1) {
-      enterFs()
+    if (!media.paused) {
+      // Already playing (fast mount or cached stream)
+      tryEnter()
     } else {
-      media.addEventListener('loadedmetadata', enterFs, { once: true })
-      return () => media.removeEventListener('loadedmetadata', enterFs)
+      media.addEventListener('play', tryEnter, { once: true })
+      return () => media.removeEventListener('play', tryEnter)
     }
   }, [startFullscreen, media])
 
