@@ -57,6 +57,22 @@
   outline: none;
 }
 
+/* Tizen/Samsung TV hardware-overlay fix (backstop for the inline-style pass
+   in Watch.jsx): Vidstack rounds the player and clips with overflow:hidden,
+   which composites the video subtree into a clip layer and blocks the TV's
+   video-plane punch-through — giving a black box with audio only. Strip the
+   clip/rounding on the player and its provider so the plane shows through. */
+:global(media-player),
+:global(media-provider),
+:global([data-media-provider]) {
+  border-radius: 0 !important;
+  overflow: visible !important;
+}
+:global(media-player) :global(video),
+:global(media-provider) :global(video) {
+  border-radius: 0 !important;
+}
+
 /* ── Player loading placeholder (while probing format) ───────────────── */
 .playerLoading {
   position: absolute;

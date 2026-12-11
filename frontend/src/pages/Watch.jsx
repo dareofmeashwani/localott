@@ -90,8 +90,9 @@ export default function Watch() {
     if (!cur || index < 0 || index >= cur.videos.length) return
     clearTimeout(nextTimerRef.current)
     setNextCountdown(null)
+    const wasFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement)
     navigate(`/watch/${cur.videos[index].id}`, {
-      state: { playlist: { ...cur, currentIndex: index } },
+      state: { playlist: { ...cur, currentIndex: index }, startFullscreen: wasFullscreen },
     })
   }, [navigate])
 
@@ -198,6 +199,55 @@ export default function Watch() {
     videoRef.current = el
     setMedia(el)
   }, [])
+
+  // Re-enter fullscreen when auto-advancing from a fullscreen session
+  const startFullscreen = location.state?.startFullscreen ?? false
+  useEffect(() => {
+    if (!startFullscreen || !media) return
+    const enterFs = () => {
+      const el = videoRef.current
+      if (!el) return
+      ;(el.requestFullscreen ?? el.webkitRequestFullscreen)?.call(el)
+    }
+    // If metadata is already there, go immediately; otherwise wait for it
+    if (media.readyState >= 1) {
+      enterFs()
+    } else {
+      media.addEventListener('loadedmetadata', enterFs, { once: true })
+      return () => media.removeEventListener('loadedmetadata', enterFs)
+    }
+  }, [startFullscreen, media])
+
+  // Force an unbroken height chain AND defeat Tizen's hardware-overlay
+  // occlusion. Samsung TV paints <video> on a hardware plane below the web
+  // layer and punches a transparent hole to show it; a clipped/composited
+  // ancestor (Vidstack rounds corners with border-radius + overflow:hidden)
+  // blocks the punch-through → correctly-sized BLACK box with audio only,
+  // while fullscreen (no clip) works. CSS modules can't reach Vidstack's
+  // internal elements, so set inline styles (highest specificity) on the
+  // video and every ancestor up to the player root.
+  useEffect(() => {
+    if (!media) return
+    let el = media
+    for (let i = 0; i < 8 && el; i++) {
+      el.style.width = '100%'
+      el.style.height = '100%'
+      el.style.maxHeight = '100%'
+      el.style.display = 'block'
+      el.style.borderRadius = '0'       // no rounded-corner clip layer
+      el.style.overflow = 'visible'     // don't clip the video region
+      el.style.transform = 'none'       // no compositing layer over the plane
+      el.style.filter = 'none'
+      el.style.willChange = 'auto'
+      if (el.classList?.contains(styles.player)) break
+      el = el.parentElement
+    }
+    media.style.objectFit = 'contain'
+    media.style.backgroundColor = 'transparent'  // don't occlude the HW plane
+    // Promote the <video> to its own overlay layer (Tizen punch-through)
+    media.style.transform = 'translateZ(0)'
+    media.style.webkitTransform = 'translateZ(0)'
+  }, [media])
 
   // Track when the browser has loaded enough metadata to know duration
   useEffect(() => {
