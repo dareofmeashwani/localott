@@ -298,21 +298,28 @@ def browse_library(path: str = ""):
     configured     = _active_paths()
     configured_set = set(configured)
 
-    # Snapshot once — avoids repeated lock acquisition and list copies per subfolder.
+    # Build O(1) lookup sets from a single all_videos() snapshot.
+    # vid_dirs_direct: immediate parent of each video (for _has_direct_videos).
+    # vid_dirs_all:    every ancestor of each video (for _has_videos depth check).
     all_vids = scanner.all_videos()
+    vid_dirs_direct: set[str] = set()
+    vid_dirs_all:    set[str] = set()
+    for v in all_vids:
+        p = Path(v["path"]).parent
+        vid_dirs_direct.add(str(p))
+        # Walk ancestors; stop early once we hit a path already recorded.
+        while str(p) not in vid_dirs_all:
+            vid_dirs_all.add(str(p))
+            parent = p.parent
+            if parent == p:
+                break
+            p = parent
 
     def _has_videos(folder: Path) -> bool:
-        prefix = str(folder) + os.sep
-        return any(v["path"].startswith(prefix) for v in all_vids)
+        return str(folder) in vid_dirs_all
 
     def _has_direct_videos(folder: Path) -> bool:
-        """True only when the folder itself (not a sub-folder) contains video files."""
-        prefix = str(folder) + os.sep
-        for v in all_vids:
-            rest = v["path"][len(prefix):]
-            if v["path"].startswith(prefix) and os.sep not in rest:
-                return True
-        return False
+        return str(folder) in vid_dirs_direct
 
     if not path:
         entries = [
