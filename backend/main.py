@@ -1,4 +1,5 @@
 import os
+import random
 import re
 import shutil
 import time
@@ -616,7 +617,13 @@ def get_video(video_id: str):
         raise HTTPException(404, "Video not found")
     dur   = scanner.load_duration(video_id)
     video = {**video, "duration": dur}
-    related = [v for v in scanner.by_category(video["category"]) if v["id"] != video_id][:6]
+    related_pool = [v for v in scanner.by_category(video["category"]) if v["id"] != video_id]
+    # Fill up to 6 from other categories if the same category is thin.
+    if len(related_pool) < 6:
+        seen = {video_id} | {v["id"] for v in related_pool}
+        others = [v for v in scanner.all_videos() if v["id"] not in seen]
+        related_pool += random.sample(others, min(6 - len(related_pool), len(others)))
+    related = random.sample(related_pool, min(6, len(related_pool)))
     return {"video": video, "related": related}
 
 
