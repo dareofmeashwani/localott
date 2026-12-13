@@ -5,7 +5,49 @@ from pathlib import Path
 
 from paths import bundled_bin
 
-VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".m2ts"}
+VIDEO_EXTENSIONS = {
+    # Mainstream containers
+    ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v",
+    # MPEG family
+    ".mpg", ".mpeg", ".mpe", ".mpv", ".mp2v", ".m1v", ".m2v",
+    # Transport streams
+    ".ts", ".m2ts", ".mts", ".tp", ".trp",
+    # Mobile / cameras
+    ".3gp", ".3g2", ".mod", ".tod",
+    # Apple / QuickTime
+    ".qt",
+    # Microsoft
+    ".asf", ".wtv",
+    # Flash / Adobe
+    ".f4v", ".f4p",
+    # DVD / optical
+    ".vob", ".vro",
+    # Open / Ogg
+    ".ogv", ".ogm", ".ogg",
+    # Matroska variants
+    ".mk3d",
+    # Professional broadcast
+    ".mxf", ".dv", ".gxf",
+    # RealMedia
+    ".rm", ".rmvb",
+    # DivX / Xvid
+    ".divx", ".xvid",
+    # Raw video streams
+    ".h264", ".h265", ".hevc", ".264", ".265", ".avc", ".vc1",
+    # Raw YUV
+    ".yuv", ".y4m",
+    # Motion JPEG
+    ".mjpg", ".mjpeg",
+    # Animated image (large)
+    ".gif",
+    # Games / Bink
+    ".bik", ".bk2", ".smk",
+    # Classic animation
+    ".fli", ".flc",
+    # Other decoders ffmpeg ships
+    ".amv", ".nsv", ".nut", ".ivf", ".drc", ".cavs",
+    ".nuv", ".svi", ".vid",
+}
 
 # Files smaller than this are almost certainly source code / config, not video.
 # Real video files (even a 3-second phone clip) are well above this threshold.
@@ -29,16 +71,93 @@ def _is_mpeg_ts(fp: Path) -> bool:
         return False
 
 MIME_TYPES = {
-    ".mp4": "video/mp4",
+    # MP4 family
+    ".mp4":  "video/mp4",
+    ".m4v":  "video/mp4",
+    ".f4v":  "video/mp4",
+    ".f4p":  "video/mp4",
+    # WebM
     ".webm": "video/webm",
-    ".mkv": "video/x-matroska",
-    ".avi": "video/x-msvideo",
-    ".mov": "video/quicktime",
-    ".wmv": "video/x-ms-wmv",
-    ".flv": "video/x-flv",
-    ".m4v": "video/x-m4v",
-    ".ts": "video/mp2t",
+    # Matroska
+    ".mkv":  "video/x-matroska",
+    ".mk3d": "video/x-matroska",
+    # AVI / DivX
+    ".avi":  "video/x-msvideo",
+    ".divx": "video/x-msvideo",
+    ".xvid": "video/x-msvideo",
+    # QuickTime
+    ".mov":  "video/quicktime",
+    ".qt":   "video/quicktime",
+    # Windows Media
+    ".wmv":  "video/x-ms-wmv",
+    ".asf":  "video/x-ms-asf",
+    ".wtv":  "video/x-ms-wmv",
+    # Flash
+    ".flv":  "video/x-flv",
+    # MPEG-TS
+    ".ts":   "video/mp2t",
     ".m2ts": "video/mp2t",
+    ".mts":  "video/mp2t",
+    ".tp":   "video/mp2t",
+    ".trp":  "video/mp2t",
+    # MPEG
+    ".mpg":  "video/mpeg",
+    ".mpeg": "video/mpeg",
+    ".mpe":  "video/mpeg",
+    ".mpv":  "video/mpeg",
+    ".mp2v": "video/mpeg",
+    ".m1v":  "video/mpeg",
+    ".m2v":  "video/mpeg",
+    ".vob":  "video/mpeg",
+    ".vro":  "video/mpeg",
+    ".mod":  "video/mpeg",
+    ".tod":  "video/mpeg",
+    # Mobile
+    ".3gp":  "video/3gpp",
+    ".3g2":  "video/3gpp2",
+    # Open / Ogg
+    ".ogv":  "video/ogg",
+    ".ogm":  "video/ogg",
+    ".ogg":  "video/ogg",
+    # Professional
+    ".mxf":  "application/mxf",
+    ".gxf":  "video/x-gxf",
+    ".dv":   "video/x-dv",
+    # RealMedia
+    ".rm":   "application/vnd.rn-realmedia",
+    ".rmvb": "application/vnd.rn-realmedia-vbr",
+    # Raw / codec streams
+    ".h264": "video/mp4",
+    ".h265": "video/mp4",
+    ".hevc": "video/mp4",
+    ".264":  "video/mp4",
+    ".265":  "video/mp4",
+    ".avc":  "video/mp4",
+    ".vc1":  "video/mp4",
+    # Motion JPEG
+    ".mjpg":  "video/x-motion-jpeg",
+    ".mjpeg": "video/x-motion-jpeg",
+    # Animated
+    ".gif":  "image/gif",
+    # Raw YUV
+    ".yuv":  "video/mp4",
+    ".y4m":  "video/mp4",
+    # Games / Bink / animation
+    ".bik":  "video/mp4",
+    ".bk2":  "video/mp4",
+    ".smk":  "video/mp4",
+    ".fli":  "video/x-fli",
+    ".flc":  "video/x-fli",
+    # Other
+    ".amv":  "video/mp4",
+    ".nsv":  "video/mp4",
+    ".nut":  "video/mp4",
+    ".ivf":  "video/mp4",
+    ".drc":  "video/mp4",
+    ".cavs": "video/mp4",
+    ".nuv":  "video/mp4",
+    ".svi":  "video/mp4",
+    ".vid":  "video/mp4",
 }
 
 _db: dict[str, dict] = {}

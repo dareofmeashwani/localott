@@ -424,18 +424,33 @@ export default function Navbar({ onSettings, onProfiles }) {
                 onDrop={e => {
                   e.preventDefault()
                   e.currentTarget.classList.remove(styles.upDropzoneOver)
-                  const dropped = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('video/'))
+                  const VIDEO_EXTS = new Set([
+                    'mp4','mkv','avi','mov','wmv','flv','webm','m4v',
+                    'mpg','mpeg','mpe','mpv','mp2v','m1v','m2v',
+                    'ts','m2ts','mts','tp','trp',
+                    '3gp','3g2','mod','tod','qt','asf','wtv',
+                    'f4v','f4p','vob','vro','ogv','ogm','ogg','mk3d',
+                    'mxf','dv','gxf','rm','rmvb','divx','xvid',
+                    'h264','h265','hevc','264','265','avc','vc1',
+                    'yuv','y4m','mjpg','mjpeg','gif',
+                    'bik','bk2','smk','fli','flc',
+                    'amv','nsv','nut','ivf','drc','cavs','nuv','svi','vid',
+                  ])
+                  const dropped = Array.from(e.dataTransfer.files).filter(f => {
+                    const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
+                    return f.type.startsWith('video/') || VIDEO_EXTS.has(ext)
+                  })
                   if (dropped.length) setUpFiles(prev => [...prev, ...dropped])
                 }}
               >
                 <UploadIcon size={28} />
                 <span>Click or drag &amp; drop video files here</span>
-                <span className={styles.upDropzoneHint}>MP4, MKV, AVI, MOV, WebM…</span>
+                <span className={styles.upDropzoneHint}>MP4, MKV, AVI, MOV, WebM, MKV, MPEG, VOB, 3GP and more…</span>
               </div>
               <input
                 ref={upInputRef}
                 type="file"
-                accept="video/*"
+                accept="video/*,.mkv,.avi,.mov,.wmv,.flv,.webm,.m4v,.mpg,.mpeg,.mpe,.m1v,.m2v,.ts,.m2ts,.mts,.tp,.trp,.3gp,.3g2,.mod,.tod,.qt,.asf,.wtv,.f4v,.f4p,.vob,.vro,.ogv,.ogm,.ogg,.mk3d,.mxf,.dv,.gxf,.rm,.rmvb,.divx,.xvid,.h264,.h265,.hevc,.264,.265,.avc,.vc1,.yuv,.y4m,.mjpg,.mjpeg,.gif,.bik,.bk2,.smk,.fli,.flc,.amv,.nsv,.nut,.ivf,.drc,.cavs,.nuv,.svi,.vid"
                 multiple
                 style={{ display: 'none' }}
                 onChange={e => {
