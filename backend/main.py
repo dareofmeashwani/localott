@@ -655,6 +655,7 @@ def get_video(video_id: str):
 @app.get("/api/videos/{video_id}/download")
 def download_video(video_id: str):
     """Serve the original video file as a browser download (Content-Disposition: attachment)."""
+    from urllib.parse import quote as _quote
     video = scanner.by_id(video_id)
     if not video:
         raise HTTPException(404, "Video not found")
@@ -663,12 +664,15 @@ def download_video(video_id: str):
         raise HTTPException(404, "File not found on disk")
     filename = path.name
     mime = scanner.MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    # RFC 5987: ASCII fallback + UTF-8 percent-encoded name for non-ASCII filenames.
+    ascii_name = filename.encode("ascii", "replace").decode("ascii").replace("?", "_")
+    encoded_name = _quote(filename, encoding="utf-8")
+    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}"
     return FileResponse(
         str(path),
         media_type=mime,
-        filename=filename,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": disposition,
             "Cache-Control": "no-store",
         },
     )
