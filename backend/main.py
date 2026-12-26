@@ -2,6 +2,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import time
 import threading
 from contextlib import asynccontextmanager
@@ -149,6 +150,30 @@ def _svg_placeholder(title: str, video_id: str) -> Response:
 FRONTEND_DIR = paths.resource_dir() / "frontend_dist"
 _INDEX_HTML  = FRONTEND_DIR / "index.html"
 _SERVE_SPA   = _INDEX_HTML.is_file()
+
+
+def _lan_ip() -> str | None:
+    """Return the machine's outbound LAN IP (non-loopback). Used by Cast receivers."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.1)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return None
+
+
+@app.get("/api/server-info")
+def server_info():
+    """Return LAN-accessible base URL — needed by Cast receivers (can't reach localhost)."""
+    ip = _lan_ip()
+    return {
+        "port":    config.PORT,
+        "lan_ip":  ip,
+        "lan_url": f"http://{ip}:{config.PORT}" if ip else None,
+    }
 
 
 @app.get("/")
@@ -625,6 +650,28 @@ def get_video(video_id: str):
         related_pool += random.sample(others, min(6 - len(related_pool), len(others)))
     related = random.sample(related_pool, min(6, len(related_pool)))
     return {"video": video, "related": related}
+
+
+@app.get("/api/videos/{video_id}/download")
+def download_video(video_id: str):
+    """Serve the original video file as a browser download (Content-Disposition: attachment)."""
+    video = scanner.by_id(video_id)
+    if not video:
+        raise HTTPException(404, "Video not found")
+    path = Path(video["path"])
+    if not path.is_file():
+        raise HTTPException(404, "File not found on disk")
+    filename = path.name
+    mime = scanner.MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(
+        str(path),
+        media_type=mime,
+        filename=filename,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # ── thumbnails ────────────────────────────────────────────────────────────────

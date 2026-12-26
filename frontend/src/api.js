@@ -1,9 +1,26 @@
 const BASE = import.meta.env.VITE_API_URL || ''
 
-// Absolute base for media URLs sent to Cast receivers — relative paths can't
-// be resolved by the Chromecast (a separate device on the LAN).
+// LAN-accessible base URL — Cast receivers are separate LAN devices that
+// cannot reach localhost/127.0.0.1. Fetched once at startup.
+let _lanBase = null
+;(async () => {
+  try {
+    const r = await fetch(BASE + '/api/server-info')
+    const d = await r.json()
+    if (d.lan_url) _lanBase = d.lan_url
+  } catch {}
+})()
+
+// Absolute base for media URLs sent to Cast receivers.
 function mediaBase() {
-  return import.meta.env.VITE_API_URL || window.location.origin
+  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL
+  // If accessed via loopback, substitute the real LAN IP so the Chromecast
+  // (a separate device) can actually reach the server.
+  if (_lanBase) {
+    const h = window.location.hostname
+    if (h === 'localhost' || h === '127.0.0.1' || h.startsWith('::')) return _lanBase
+  }
+  return window.location.origin
 }
 
 async function get(path) {
@@ -43,6 +60,7 @@ export const api = {
   getVideos:    (params = {}) => get('/api/videos?' + new URLSearchParams(params)),
   getFeatured:  () => get('/api/videos/featured'),
   getVideo:     (id) => get(`/api/videos/${id}`),
+  downloadVideoUrl: (id) => `${BASE}/api/videos/${id}/download`,
   getCategories: () => get('/api/categories'),
   getPlaylists: () => get('/api/playlists'),
 

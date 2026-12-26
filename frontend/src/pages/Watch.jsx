@@ -445,9 +445,18 @@ export default function Watch() {
             key={video.id}
             className={styles.player}
             src={src}
+            title={video.title}
+            poster={api.thumbnailUrl(video.id)}
             autoPlay={!resumePos}
             playsInline
-            googleCast={{ receiverApplicationId: 'CC1AD845' }}
+            googleCast={{
+              receiverApplicationId: 'CC1AD845',
+              metadata: {
+                title:    video.title,
+                subtitle: video.filename || video.name || '',
+                images:   [{ url: api.thumbnailUrl(video.id) }],
+              },
+            }}
             onProviderChange={onProviderChange}
           >
             <MediaProvider>
