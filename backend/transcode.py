@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
 
 import paths
@@ -74,8 +75,16 @@ def _load_probe_cache() -> None:
         print(f"[transcode] Could not load probe cache: {e}")
 
 
+_last_probe_save = 0.0
+
+
 def _save_probe_cache_bg() -> None:
-    """Write the current probe cache to disk in a background thread."""
+    """Write the current probe cache to disk in a background thread (debounced)."""
+    global _last_probe_save
+    now = time.monotonic()
+    if now - _last_probe_save < 5.0:
+        return
+    _last_probe_save = now
     def _run():
         try:
             with _probe_lock:
@@ -91,14 +100,18 @@ def _save_probe_cache_bg() -> None:
 
 _load_probe_cache()
 
-_seg_locks: dict[str, threading.Lock] = {}
+_seg_locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
 _seg_locks_guard = threading.Lock()
-_ff_semaphore = threading.Semaphore(3)   # cap simultaneous ffmpeg processes
+# Separate semaphores so background prefetch never starves a player seek.
+# On-demand requests get 3 slots; prefetch workers share 2 of those slots but
+# can never consume all 3 — a seek always has at least 1 free slot.
+_ff_semaphore_demand   = threading.Semaphore(3)
+_ff_semaphore_prefetch = threading.Semaphore(2)
 
 # Background prefetch pool — 2 workers pre-transcode upcoming segments after
 # each request so sequential playback and short forward seeks never stall.
-# Workers still acquire _ff_semaphore so they never exceed the global 3-process
-# cap; they just get queued rather than blocked in the calling thread.
+# Prefetch workers use _ff_semaphore_prefetch, demand uses _ff_semaphore_demand,
+# keeping seeks responsive even when prefetch is busy.
 _prefetch_executor = concurrent.futures.ThreadPoolExecutor(
     max_workers=2, thread_name_prefix="pf-seg"
 )
@@ -500,7 +513,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     bufsize = f"{int(bv.rstrip('M')) * 2}M"
     enc = venc or _VENC   # caller can override the global encoder (e.g. libx264 fallback)
 
-    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error"]
+    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "0"]
     if _VT_DECODE and not venc:   # don't add hwaccel when overriding to sw encoder
         cmd += ["-hwaccel", "videotoolbox"]
 
@@ -532,7 +545,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
             cmd += ["-vf", _ALIGN]
 
     if enc == "libx264":
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        cmd += ["-c:v", "libx264", "-preset", "superfast", "-crf", "23",
                 "-g", "180", "-keyint_min", "180", "-sc_threshold", "0"]
     elif enc == "h264_v4l2m2m":
         # RPi V4L2 M2M hardware encoder: much faster than libx264.
@@ -577,7 +590,7 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
             raise RuntimeError("ffmpeg not available")
         tmp = out.parent / f"{out.name}.part"
         cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp)
-        with _ff_semaphore:
+        with _ff_semaphore_demand:
             r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
         if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
             if tmp.exists():
@@ -591,7 +604,7 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
                 print(f"[transcode] Retrying seg{n} with libx264 fallback")
                 cmd2 = _build_segment_cmd(ff, video["path"], info, n,
                                           audio_idx, burn_sub, tmp, venc="libx264")
-                with _ff_semaphore:
+                with _ff_semaphore_demand:
                     r2 = subprocess.run(cmd2, capture_output=True, timeout=_FF_TIMEOUT)
                 if r2.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
                     os.replace(tmp, out)
@@ -669,7 +682,7 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
                 return
             tmp = out.parent / f"{out.name}.part"
             cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp)
-            with _ff_semaphore:
+            with _ff_semaphore_prefetch:
                 r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
             if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
                 os.replace(tmp, out)
@@ -701,7 +714,7 @@ def webvtt(video_id: str, sub_idx: int) -> Path:
         tmp = out.parent / f"{sub_idx}.vtt.part"
         cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error",
                "-i", video["path"], "-map", f"0:s:{sub_idx}", "-f", "webvtt", str(tmp)]
-        with _ff_semaphore:
+        with _ff_semaphore_demand:
             r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
         if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
             if tmp.exists():

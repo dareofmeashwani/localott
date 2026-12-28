@@ -41,18 +41,23 @@ def _active_paths() -> list[str]:
 # ── short-TTL in-memory caches ────────────────────────────────────────────────
 _BROWSE_TTL    = 10.0  # seconds
 _PLAYLIST_TTL  = 10.0
+_VIDEOS_TTL    = 10.0
 
 _browse_cache:   dict[str, tuple[float, dict]] = {}   # path -> (ts, result)
 _playlist_cache: tuple[float, list] | None = None
 _playlist_lock = threading.Lock()
+_videos_cache:  dict[str | None, tuple[float, list]] = {}  # category -> (ts, list)
+_videos_lock   = threading.Lock()
 
 
 def invalidate_list_caches() -> None:
-    """Clear browse + playlist caches (call after library changes)."""
+    """Clear browse + playlist + videos caches (call after library changes)."""
     global _playlist_cache
     _browse_cache.clear()
     with _playlist_lock:
         _playlist_cache = None
+    with _videos_lock:
+        _videos_cache.clear()
 
 
 # ── lifespan ──────────────────────────────────────────────────────────────────
@@ -152,17 +157,24 @@ _INDEX_HTML  = FRONTEND_DIR / "index.html"
 _SERVE_SPA   = _INDEX_HTML.is_file()
 
 
+_LAN_IP_UNSET = object()
+_lan_ip_cache: object = _LAN_IP_UNSET
+
+
 def _lan_ip() -> str | None:
-    """Return the machine's outbound LAN IP (non-loopback). Used by Cast receivers."""
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(0.1)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return None
+    """Return the machine's outbound LAN IP (non-loopback). Cached for the process lifetime."""
+    global _lan_ip_cache
+    if _lan_ip_cache is _LAN_IP_UNSET:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.1)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            _lan_ip_cache = ip
+        except Exception:
+            _lan_ip_cache = None
+    return _lan_ip_cache
 
 
 @app.get("/api/server-info")
@@ -617,8 +629,15 @@ def list_videos(
     limit: int = Query(default=24, le=10000),
     offset: int = Query(default=0, ge=0),
 ):
-    videos = scanner.by_category(category) if category else scanner.all_videos()
-    videos = sorted(videos, key=lambda v: v.get("mtime", 0), reverse=True)
+    now = time.time()
+    with _videos_lock:
+        cached = _videos_cache.get(category)
+        if cached and (now - cached[0]) < _VIDEOS_TTL:
+            videos = cached[1]
+        else:
+            videos = scanner.by_category(category) if category else scanner.all_videos()
+            videos = sorted(videos, key=lambda v: v.get("mtime", 0), reverse=True)
+            _videos_cache[category] = (now, videos)
     return {"total": len(videos), "offset": offset, "limit": limit,
             "videos": videos[offset: offset + limit]}
 

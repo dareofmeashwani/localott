@@ -45,7 +45,7 @@ def _preload_durations() -> None:
         if not missing:
             return
         print(f"[durations] Loading {len(missing)} missing durations…")
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             pool.map(lambda v: scanner.load_duration(v["id"]), missing)
         print("[durations] Done.")
     except Exception as e:
