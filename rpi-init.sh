@@ -3,7 +3,7 @@ set -euo pipefail
 
 SERVICE_NAME="localott.service"
 SERVICE_PATH="/etc/systemd/system/${SERVICE_NAME}"
-REPO_DIR="$(pwd)"
+REPO_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 FORCE=false
 
 # Parse flags
