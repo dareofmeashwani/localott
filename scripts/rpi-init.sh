@@ -31,7 +31,7 @@ else
   log "${SERVICE_NAME} not found. Creating systemd service..."
 
   # Detect binary name (defaulting to localott)
-  BIN_NAME="localott"
+  BIN_NAME="dist/localott"
   if [[ -f "${REPO_DIR}/Makefile" ]]; then
     # Best-effort check if user wants a custom ExecStart later
     :
