@@ -815,6 +815,18 @@ async def hls_subtitle(video_id: str, sub_idx: int):
                         headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
+@app.get("/api/stream/{video_id}/ext-subs/{n}.vtt")
+async def external_subtitle(video_id: str, n: int):
+    try:
+        path = await run_in_threadpool(transcode.external_webvtt, video_id, n)
+    except FileNotFoundError:
+        raise HTTPException(404, "Not found")
+    except Exception as exc:
+        raise HTTPException(500, f"external subtitle failed: {exc}")
+    return FileResponse(str(path), media_type="text/vtt",
+                        headers={"Cache-Control": "no-cache"})
+
+
 @app.delete("/api/transcode-cache")
 def clear_transcode_cache():
     """Delete all cached transcode segments/sidecars so they regenerate."""

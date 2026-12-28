@@ -287,6 +287,107 @@ def _decide(info: dict) -> tuple[str, str]:
     return "direct", "browser-compatible"
 
 
+# ── External subtitle helpers ────────────────────────────────────────────────────
+
+def _srt_to_vtt(srt_path: Path, vtt_path: Path) -> None:
+    """Convert an SRT subtitle file to WebVTT (pure-Python, no ffmpeg)."""
+    text = srt_path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    out = ["WEBVTT", ""]
+    i = 0
+    while i < len(lines):
+        # skip blank lines between cues
+        if not lines[i].strip():
+            i += 1
+            continue
+        # sequence number — discard
+        if lines[i].strip().isdigit():
+            i += 1
+            if i >= len(lines):
+                break
+        # timecode line: replace SRT comma decimal separator with dot
+        timecode = lines[i].strip().replace(",", ".")
+        out.append(timecode)
+        i += 1
+        # cue text until blank line
+        while i < len(lines) and lines[i].strip():
+            out.append(lines[i])
+            i += 1
+        out.append("")
+    vtt_path.parent.mkdir(parents=True, exist_ok=True)
+    vtt_path.write_text("\n".join(out), encoding="utf-8")
+
+
+def _find_external_subs(video_path: str, video_id: str, start_index: int) -> list:
+    """Return subtitle descriptors for any .srt/.vtt files alongside the video."""
+    p = Path(video_path)
+    stem = p.stem
+    parent = p.parent
+    subs = []
+    for ext in (".srt", ".vtt"):
+        # exact match: video.srt
+        candidate = parent / (stem + ext)
+        if candidate.exists():
+            subs.append(candidate)
+        # language-tagged: video.en.srt, video.fr.srt, etc.
+        for sibling in sorted(parent.glob(f"{stem}.*{ext}")):
+            if sibling != candidate and sibling not in subs:
+                subs.append(sibling)
+
+    result = []
+    for n, src in enumerate(subs):
+        idx = start_index + n
+        if src.suffix == ".srt":
+            vtt_out = TRANSCODE_DIR / video_id / "ext-subs" / f"{n}.vtt"
+            # Convert only if the vtt is missing or older than the source srt
+            if not vtt_out.exists() or vtt_out.stat().st_mtime < src.stat().st_mtime:
+                try:
+                    _srt_to_vtt(src, vtt_out)
+                except Exception:
+                    continue  # skip unreadable srt
+            vtt_url = f"/api/stream/{video_id}/ext-subs/{n}.vtt"
+        else:
+            # already a vtt — serve directly by converting to our cache dir copy
+            vtt_out = TRANSCODE_DIR / video_id / "ext-subs" / f"{n}.vtt"
+            if not vtt_out.exists() or vtt_out.stat().st_mtime < src.stat().st_mtime:
+                try:
+                    vtt_out.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(str(src), str(vtt_out))
+                except Exception:
+                    continue
+            vtt_url = f"/api/stream/{video_id}/ext-subs/{n}.vtt"
+
+        # Guess language from filename suffix (video.en.srt → "en")
+        name_parts = src.stem.split(".")
+        lang = name_parts[-1] if len(name_parts) > 1 and len(name_parts[-1]) <= 5 else None
+        label = f"External – {lang.upper()}" if lang else "External"
+
+        result.append({
+            "index":    idx,
+            "type":     "text",
+            "codec":    "subrip",
+            "language": lang,
+            "title":    label,
+            "default":  False,
+            "forced":   False,
+            "external": True,
+            "ext_n":    n,
+            "vtt_url":  vtt_url,
+        })
+    return result
+
+
+def external_webvtt(video_id: str, n: int) -> Path:
+    """Return the cached VTT path for external subtitle n (must already exist)."""
+    out = TRANSCODE_DIR / video_id / "ext-subs" / f"{n}.vtt"
+    if not out.exists():
+        # Trigger re-discovery via probe which writes the cache
+        probe(video_id)
+    if not out.exists():
+        raise FileNotFoundError(f"external subtitle {n} not found for {video_id}")
+    return out
+
+
 def probe(video_id: str) -> dict:
     """Probe + cache the playback decision for a video, keyed by (id, mtime)."""
     video = scanner.by_id(video_id)
@@ -297,14 +398,27 @@ def probe(video_id: str) -> dict:
         mtime = os.path.getmtime(path)
     except OSError:
         mtime = 0
+
     with _probe_lock:
         cached = _probe_cache.get(video_id)
         if cached and cached.get("mtime") == mtime:
-            return cached["info"]
-    info = _build_info(video_id, path, video.get("extension", ""))
-    with _probe_lock:
-        _probe_cache[video_id] = {"mtime": mtime, "info": info}
-    _save_probe_cache_bg()
+            info = dict(cached["info"])  # shallow copy — we'll append external subs
+        else:
+            info = None
+
+    if info is None:
+        info = _build_info(video_id, path, video.get("extension", ""))
+        with _probe_lock:
+            _probe_cache[video_id] = {"mtime": mtime, "info": info}
+        _save_probe_cache_bg()
+        info = dict(info)
+
+    # Always discover external .srt/.vtt files fresh — fast glob, picks up new files
+    # without requiring a full rescan or cache invalidation.
+    ext_subs = _find_external_subs(path, video_id, len(info.get("subtitles", [])))
+    if ext_subs:
+        info["subtitles"] = list(info.get("subtitles", [])) + ext_subs
+
     return info
 
 

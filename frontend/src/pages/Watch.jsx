@@ -463,7 +463,7 @@ export default function Watch() {
               {textSubs.map(s => (
                 <Track
                   key={s.index}
-                  src={api.subUrl(id, s.index)}
+                  src={s.vtt_url ? api.vttUrl(s.vtt_url) : api.subUrl(id, s.index)}
                   kind="subtitles"
                   label={trackLabel(s, `Subtitle ${s.index + 1}`)}
                   lang={s.language || undefined}

@@ -139,4 +139,5 @@ export const api = {
   getStreamInfo: (id) => get(`/api/stream/${id}/info`),
   hlsUrl:       (id, variant) => `${mediaBase()}/api/stream/${id}/hls/${variant}/index.m3u8`,
   subUrl:       (id, subIdx) => `${mediaBase()}/api/stream/${id}/subs/${subIdx}.vtt`,
+  vttUrl:       (vttPath) => `${mediaBase()}${vttPath}`,
 }
