@@ -44,7 +44,7 @@ _PLAYLIST_TTL  = 10.0
 _VIDEOS_TTL    = 10.0
 
 _browse_cache:   dict[str, tuple[float, dict]] = {}   # path -> (ts, result)
-_playlist_cache: tuple[float, list] | None = None
+_playlist_cache: tuple[float, dict] | None = None
 _playlist_lock = threading.Lock()
 _videos_cache:  dict[str | None, tuple[float, list]] = {}  # category -> (ts, list)
 _videos_lock   = threading.Lock()
@@ -513,12 +513,17 @@ def list_playlists():
     now = time.monotonic()
     with _playlist_lock:
         if _playlist_cache and (now - _playlist_cache[0]) < _PLAYLIST_TTL:
-            return {"playlists": _playlist_cache[1]}
+            return _playlist_cache[1]
+
+    with _playlist_lock:
+        if _playlist_cache and (now - _playlist_cache[0]) < _PLAYLIST_TTL:
+            return _playlist_cache[1]
 
     from collections import defaultdict
     active_set = set(_active_paths())
     by_dir: dict[str, list] = defaultdict(list)
-    for v in scanner.all_videos():
+    all_vids = scanner.all_videos()
+    for v in all_vids:
         by_dir[str(Path(v["path"]).parent)].append(v)
     result = []
     for dir_path, dir_vids in by_dir.items():
@@ -530,9 +535,13 @@ def list_playlists():
     result.sort(
         key=lambda p: p.get("title", p.get("name", "")).lower(),
     )
+
+    ner = playlist_mod.detect_cross_folder(all_vids)
+
+    response = {"playlists": result, "ner_playlists": ner}
     with _playlist_lock:
-        _playlist_cache = (now, result)
-    return {"playlists": result}
+        _playlist_cache = (now, response)
+    return response
 
 
 # ── user playlists ─────────────────────────────────────────────────────────────

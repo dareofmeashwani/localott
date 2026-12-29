@@ -11,6 +11,7 @@ import styles from './Playlists.module.css'
 
 export default function Playlists() {
   const [autoPlaylists, setAutoPlaylists] = useState([])
+  const [nerPlaylists,  setNerPlaylists]  = useState([])
   const [userPlaylists, setUserPlaylists] = useState([])
   const [loading, setLoading]             = useState(true)
   const [detailPlaylist, setDetailPlaylist] = useState(null) // editing mode
@@ -26,6 +27,7 @@ export default function Playlists() {
     Promise.all([api.getPlaylists(), api.getUserPlaylists()])
       .then(([autoRes, userRes]) => {
         setAutoPlaylists(autoRes.playlists || [])
+        setNerPlaylists(autoRes.ner_playlists || [])
         setUserPlaylists(userRes.playlists || [])
       })
       .catch(console.error)
@@ -87,7 +89,7 @@ export default function Playlists() {
   }
 
   // ── Grid view ────────────────────────────────────────────────────────────────
-  const total = autoPlaylists.length + userPlaylists.length
+  const total = autoPlaylists.length + nerPlaylists.length + userPlaylists.length
 
   return (
     <main className={`page ${styles.page}`}>
@@ -157,6 +159,21 @@ export default function Playlists() {
               </h2>
               <div className={styles.grid}>
                 {autoPlaylists.map(pl => (
+                  <PlaylistCard key={pl.id} playlist={pl} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* NER cross-folder series playlists */}
+          {nerPlaylists.length > 0 && (
+            <section className={styles.section}>
+              <h2 className={styles.sectionTitle}>
+                <NerIcon /> Series &amp; Franchises
+                <span className={styles.sectionCount}>{nerPlaylists.length}</span>
+              </h2>
+              <div className={styles.grid}>
+                {nerPlaylists.map(pl => (
                   <PlaylistCard key={pl.id} playlist={pl} />
                 ))}
               </div>
@@ -648,6 +665,9 @@ function PersonIcon() {
 }
 function SparkleIcon() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+}
+function NerIcon() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="3"/><path d="M3 12h3M18 12h3M12 3v3M12 18v3"/><path d="M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>
 }
 function VideoEmptyIcon() {
   return <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>

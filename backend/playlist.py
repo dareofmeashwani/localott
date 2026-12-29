@@ -42,6 +42,7 @@ Examples
 
 import hashlib
 import re
+from collections import defaultdict
 from pathlib import Path
 
 
@@ -376,4 +377,59 @@ def detect(videos: list[dict], folder_name: str | None = None) -> list[dict]:
         0 if x["type"] == "playlist" else 1,
         x.get("title", x.get("name", "")).lower(),
     ))
+    return result
+
+
+# ── cross-folder NER detection ────────────────────────────────────────────────
+
+# Common short words that appear in almost any title — ignore as sole base token.
+_STOPWORDS = frozenset({
+    "a", "an", "the", "and", "or", "in", "of", "to", "is", "it",
+    "at", "by", "as", "on", "for", "from", "with", "my", "me",
+})
+
+
+def detect_cross_folder(all_videos: list[dict]) -> list[dict]:
+    """
+    NER-style cross-library playlist detection.
+
+    Extracts the clean title (named entity) from every video filename using the
+    same regex machinery as detect(), then groups videos that share the same
+    title across DIFFERENT directories.  Same-directory groups are already
+    covered by detect() so they are excluded here to avoid duplicates.
+
+    Pure regex — zero ML, zero external dependencies.  On a Raspberry Pi 3B+
+    this runs in O(n) with microsecond-per-file cost.
+    """
+    groups: dict[str, list[dict]] = defaultdict(list)
+    dirs:   dict[str, set[str]]   = defaultdict(set)
+
+    for v in all_videos:
+        stem = Path(v.get("filename") or v.get("name") or "").stem
+        base, _ = _extract_base(stem)
+        if not base:
+            continue
+        # Need at least one meaningful token (non-stopword, ≥3 chars) to avoid
+        # grouping unrelated files on generic words like "the" or "my".
+        meaningful = [t for t in base.split() if t not in _STOPWORDS and len(t) >= 3]
+        if not meaningful:
+            continue
+        dir_path = str(Path(v["path"]).parent)
+        groups[base].append(v)
+        dirs[base].add(dir_path)
+
+    result = []
+    for base, videos in groups.items():
+        # Cross-folder only: skip groups where everything is in one directory
+        # (the per-folder detect() already handles those).
+        if len(dirs[base]) < 2:
+            continue
+        if len(videos) < 2:
+            continue
+        pl = _make_playlist(base, videos, base + "_ner")
+        pl["source"] = "ner"
+        result.append(pl)
+
+    # Most-populated series first, then alphabetical
+    result.sort(key=lambda p: (-p["video_count"], p["title"].lower()))
     return result
