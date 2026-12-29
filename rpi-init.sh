@@ -94,12 +94,12 @@ if [[ "${LOCAL_HEAD}" == "${REMOTE_HEAD}" ]]; then
 else
   if [[ "${LOCAL_HEAD}" == "${BASE_COMMIT}" ]]; then
     log "Repository is behind ${UPSTREAM}. Running git pull --rebase..."
-    git -C "${REPO_DIR}" .
+    git -C "${REPO_DIR}" restore .
     git -C "${REPO_DIR}" pull --rebase
     REBASED=true
   else
     log "Repository has diverged from ${UPSTREAM}. Running git pull --rebase..."
-    git -C "${REPO_DIR}" .
+    git -C "${REPO_DIR}" restore .
     git -C "${REPO_DIR}" pull --rebase
     REBASED=true
   fi
