@@ -316,7 +316,7 @@ def browse_fs(path: str = ""):
     entries = []
     try:
         for item in sorted(root.iterdir(), key=lambda p: p.name.lower()):
-            if item.is_dir() and not item.name.startswith('.'):
+            if item.is_dir():
                 entries.append({"name": item.name, "path": str(item)})
     except PermissionError:
         pass
@@ -397,8 +397,6 @@ def browse_library(path: str = ""):
     entries = []
     try:
         for item in root.iterdir():
-            if item.name.startswith('.'):
-                continue
             if item.is_dir():
                 if _has_videos(item):
                     try:
