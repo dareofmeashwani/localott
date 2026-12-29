@@ -94,12 +94,12 @@ if [[ "${LOCAL_HEAD}" == "${REMOTE_HEAD}" ]]; then
 else
   if [[ "${LOCAL_HEAD}" == "${BASE_COMMIT}" ]]; then
     log "Repository is behind ${UPSTREAM}. Running git pull --rebase..."
-    git restore packaging/icons/localott.ico packaging/icons/localott.png
+    git -C "${REPO_DIR}" restore packaging/icons/localott.ico packaging/icons/localott.png
     git -C "${REPO_DIR}" pull --rebase
     REBASED=true
   else
     log "Repository has diverged from ${UPSTREAM}. Running git pull --rebase..."
-    git restore packaging/icons/localott.ico packaging/icons/localott.png
+    git -C "${REPO_DIR}" restore packaging/icons/localott.ico packaging/icons/localott.png
     git -C "${REPO_DIR}" pull --rebase
     REBASED=true
   fi
@@ -114,7 +114,7 @@ if [[ "${REBASED}" == true || "${FORCE}" == true ]]; then
   fi
 
   sudo systemctl stop "${SERVICE_NAME}"
-  PORT=80 make binary
+  PORT=80 make -C "${REPO_DIR}" binary
   sudo setcap cap_net_bind_service=+ep "${REPO_DIR}/dist/localott"
   sudo systemctl start "${SERVICE_NAME}"
   log "${SERVICE_NAME} restarted successfully."
