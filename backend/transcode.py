@@ -103,10 +103,10 @@ _load_probe_cache()
 _seg_locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
 _seg_locks_guard = threading.Lock()
 # Separate semaphores so background prefetch never starves a player seek.
-# On-demand requests get 3 slots; prefetch workers share 2 of those slots but
-# can never consume all 3 — a seek always has at least 1 free slot.
-_ff_semaphore_demand   = threading.Semaphore(3)
-_ff_semaphore_prefetch = threading.Semaphore(2)
+# On RPi 3B+, keep both at 1 — one transcode at a time finishes faster than
+# two competing for the same 4 cores.
+_ff_semaphore_demand   = threading.Semaphore(1)
+_ff_semaphore_prefetch = threading.Semaphore(1)
 
 # Background prefetch pool — 2 workers pre-transcode upcoming segments after
 # each request so sequential playback and short forward seeks never stall.
@@ -496,12 +496,14 @@ def _touch(p: Path) -> None:
 
 def _bitrate_for(height: int | None) -> str:
     if not height:
-        return "4M"
+        return "2M"
+    if height <= 480:
+        return "1500k"
     if height <= 720:
-        return "5M"
+        return "3M"
     if height <= 1080:
-        return "8M"
-    return "16M"
+        return "5M"
+    return "8M"
 
 
 def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
@@ -545,8 +547,12 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
             cmd += ["-vf", _ALIGN]
 
     if enc == "libx264":
+        # GOP = fps × SEG_SECONDS (assume 24fps). Keyframe at every segment
+        # boundary prevents seek artifacts and reduces decoder work.
+        # -tune zerolatency cuts encoder lookahead — lower latency on slow hardware.
         cmd += ["-c:v", "libx264", "-preset", "superfast", "-crf", "23",
-                "-g", "180", "-keyint_min", "180", "-sc_threshold", "0"]
+                "-tune", "zerolatency",
+                "-g", "96", "-keyint_min", "96", "-sc_threshold", "0"]
     elif enc == "h264_v4l2m2m":
         # RPi V4L2 M2M hardware encoder: much faster than libx264.
         # Bitrate-controlled (no CRF); shorter GOP keeps seek accuracy sharp.
