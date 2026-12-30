@@ -228,8 +228,13 @@ def _transcode_one(video: dict) -> bool:
         _current = None
 
     if r.returncode != 0 or not part.exists() or part.stat().st_size == 0:
-        err = r.stderr.decode("utf-8", "ignore")[:400] if r.stderr else ""
-        print(f"[pretranscode] ✗ ffmpeg failed for {Path(source).name}: {err}")
+        err = r.stderr.decode("utf-8", "ignore") if r.stderr else ""
+        print(f"[pretranscode] ✗ ffmpeg failed for {Path(source).name} (exit {r.returncode})")
+        print(f"[pretranscode]   cmd: {' '.join(cmd)}")
+        if err:
+            print("[pretranscode]   stderr:")
+            for line in err.splitlines():
+                print(f"[pretranscode]     {line}")
         if part.exists():
             part.unlink()
         return False

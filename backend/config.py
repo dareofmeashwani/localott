@@ -26,3 +26,6 @@ except ImportError:
 
 PORT = int(os.getenv("PORT", str(_DEFAULT_PORT)))
 HOST = os.getenv("HOST", "0.0.0.0")
+
+SSL_CERTFILE = os.getenv("SSL_CERTFILE", "")  # path to .pem cert
+SSL_KEYFILE  = os.getenv("SSL_KEYFILE",  "")  # path to .pem key

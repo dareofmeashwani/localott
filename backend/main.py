@@ -1311,10 +1311,14 @@ if __name__ == "__main__":
             log_fh = open(paths.data_root() / "localott.log", "a", buffering=1, encoding="utf-8")
             sys.stdout = sys.stderr = log_fh
 
-        url = f"http://127.0.0.1:{config.PORT}"
+        url = f"{'https' if config.SSL_CERTFILE else 'http'}://127.0.0.1:{config.PORT}"
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
         print(f"[localott] Serving at {url}  (data in {paths.data_root()})")
         uvicorn.run(app, host=config.HOST, port=config.PORT,
+                    ssl_certfile=config.SSL_CERTFILE or None,
+                    ssl_keyfile=config.SSL_KEYFILE or None,
                     limit_concurrency=30, backlog=32, timeout_keep_alive=10)
     else:
-        uvicorn.run("main:app", host=config.HOST, port=config.PORT, reload=True)
+        uvicorn.run("main:app", host=config.HOST, port=config.PORT, reload=True,
+                    ssl_certfile=config.SSL_CERTFILE or None,
+                    ssl_keyfile=config.SSL_KEYFILE or None)
