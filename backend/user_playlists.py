@@ -122,3 +122,17 @@ def reorder(playlist_id: str, video_ids: list[str]) -> dict | None:
         pl["updated_at"] = datetime.now().isoformat()
     _save()
     return pl
+
+
+def rename_video_id(old_id: str, new_id: str) -> int:
+    """Replace old_id with new_id in every playlist. Returns playlists changed."""
+    changed = 0
+    with _lock:
+        for pl in _db:
+            if old_id in pl["video_ids"]:
+                pl["video_ids"] = [new_id if v == old_id else v for v in pl["video_ids"]]
+                pl["updated_at"] = datetime.now().isoformat()
+                changed += 1
+    if changed:
+        _save()
+    return changed

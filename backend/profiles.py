@@ -201,6 +201,36 @@ def delete_progress(profile_id: str, video_id: str) -> bool:
         return True
 
 
+def rename_video_id(old_id: str, new_id: str) -> int:
+    """Update every occurrence of old_id → new_id across all profiles.
+    Touches progress, watchlist, and hidden_cw. Returns number of profiles changed."""
+    changed = 0
+    with _lock:
+        data = _read()
+        for profile in data.get("profiles", {}).values():
+            dirty = False
+            # progress dict
+            prog = profile.get("progress", {})
+            if old_id in prog:
+                prog[new_id] = prog.pop(old_id)
+                dirty = True
+            # watchlist list
+            wl = profile.get("watchlist", [])
+            if old_id in wl:
+                profile["watchlist"] = [new_id if v == old_id else v for v in wl]
+                dirty = True
+            # hidden_cw list
+            hid = profile.get("hidden_cw", [])
+            if old_id in hid:
+                profile["hidden_cw"] = [new_id if v == old_id else v for v in hid]
+                dirty = True
+            if dirty:
+                changed += 1
+        if changed:
+            _write(data)
+    return changed
+
+
 # ── watchlist ─────────────────────────────────────────────────────────────────
 
 def get_watchlist(profile_id: str) -> list[str]:

@@ -20,6 +20,7 @@ import downloader
 import metadata
 import paths
 import playlist as playlist_mod
+import pretranscode_service
 import profiles as profile_store
 import user_playlists as user_pl_store
 import scan_service
@@ -105,8 +106,11 @@ async def lifespan(app: FastAPI):
         profile_store.create("Default", "#7c3aed", "🎬")
         print("[startup] Created default profile")
 
+    pretranscode_service.start()
+
     yield
     watcher.stop()
+    pretranscode_service.stop()
     torrent_downloader.shutdown()
 
 
@@ -198,6 +202,11 @@ def root():
 @app.get("/api/scan-status")
 def scan_status():
     return {"scanning": scan_service.is_scanning(), "videos_found": len(scanner.all_videos())}
+
+
+@app.get("/api/pretranscode/status")
+def pretranscode_status():
+    return pretranscode_service.status()
 
 
 @app.post("/api/refresh")

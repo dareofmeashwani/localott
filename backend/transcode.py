@@ -872,6 +872,12 @@ def webvtt(video_id: str, sub_idx: int) -> Path:
 
 
 # ── cache management ──────────────────────────────────────────────────────────────
+def clear_probe_cache_entry(video_id: str) -> None:
+    """Remove a single video's probe cache entry (called after in-place file replacement)."""
+    with _probe_lock:
+        _probe_cache.pop(video_id, None)
+
+
 def clear_all() -> int:
     """Delete every cached transcode artifact; returns top-level entries removed."""
     count = 0
