@@ -209,6 +209,18 @@ def pretranscode_status():
     return pretranscode_service.status()
 
 
+@app.post("/api/pretranscode/start")
+def pretranscode_start():
+    pretranscode_service.start()
+    return {"ok": True, "message": "Pretranscode scheduler started"}
+
+
+@app.post("/api/pretranscode/stop")
+def pretranscode_stop():
+    pretranscode_service.stop()
+    return {"ok": True, "message": "Pretranscode scheduler stopped (current job will finish)"}
+
+
 @app.post("/api/refresh")
 def refresh():
     if scan_service.is_scanning():
