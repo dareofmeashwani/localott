@@ -57,6 +57,22 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 
+# RPi 3B+ / DietPi optimisations
+# RuntimeDirectory creates /run/localott (tmpfs) so transcode segments are
+# written to RAM instead of the SD card — eliminates the main I/O bottleneck.
+RuntimeDirectory=localott
+RuntimeDirectoryMode=0750
+
+# Give the server slightly higher CPU priority than background system tasks.
+Nice=-5
+
+# Raise the open-file limit — each active HLS stream holds several segment fds.
+LimitNOFILE=65536
+
+# Best-effort I/O scheduling so SD card reads are not starved by other writes.
+IOSchedulingClass=best-effort
+IOSchedulingPriority=4
+
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -67,7 +83,46 @@ EOF
   log "${SERVICE_NAME} created, enabled, and started."
 fi
 
-# 2. Verify we are in a Git repository
+# 2. DietPi / RPi 3B+ OS-level tuning (idempotent — safe to re-run)
+
+# CPU performance governor — prevents the ARM core from throttling down during
+# sustained transcoding.  Applies immediately and persists via /etc/rc.local.
+if command -v cpufreq-set >/dev/null 2>&1; then
+  for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+    echo performance | sudo tee "${cpu}/cpufreq/scaling_governor" >/dev/null 2>&1 || true
+  done
+  log "CPU governor set to performance."
+elif [[ -f /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]]; then
+  for cpu in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+    echo performance | sudo tee "${cpu}" >/dev/null 2>&1 || true
+  done
+  log "CPU governor set to performance."
+fi
+
+# Persist CPU governor across reboots (DietPi rc.local approach)
+RC_LOCAL="/etc/rc.local"
+if [[ -f "${RC_LOCAL}" ]] && ! grep -q "scaling_governor" "${RC_LOCAL}"; then
+  sudo sed -i '/^exit 0/i for cpu in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do echo performance > "$cpu" 2>/dev/null || true; done' "${RC_LOCAL}"
+  log "CPU governor persistence added to ${RC_LOCAL}."
+fi
+
+# Reduce swap usage — the SD card is 10–50× slower than RAM for swap writes.
+CURRENT_SWAPPINESS="$(cat /proc/sys/vm/swappiness)"
+if [[ "${CURRENT_SWAPPINESS}" -gt 10 ]]; then
+  echo "vm.swappiness=10" | sudo tee /etc/sysctl.d/99-localott.conf >/dev/null
+  sudo sysctl -q vm.swappiness=10
+  log "vm.swappiness set to 10 (was ${CURRENT_SWAPPINESS})."
+fi
+
+# Raise the system-wide open-file limit for the service user.
+LIMITS_FILE="/etc/security/limits.d/99-localott.conf"
+if [[ ! -f "${LIMITS_FILE}" ]]; then
+  sudo tee "${LIMITS_FILE}" >/dev/null <<LIMITS
+${USER} soft nofile 65536
+${USER} hard nofile 65536
+LIMITS
+  log "Open-file limits raised for ${USER}."
+fi
 if ! git -C "${REPO_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "Error: ${REPO_DIR} is not a git repository." >&2
   exit 1

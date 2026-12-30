@@ -36,11 +36,19 @@ from pathlib import Path
 import paths
 import scanner
 
-TRANSCODE_DIR = paths.data_root() / "data" / "transcode"
+# Use /run/localott (systemd RuntimeDirectory = tmpfs) when available so all
+# segment writes happen in RAM instead of the SD card — eliminates the biggest
+# I/O bottleneck on RPi 3B+.  Falls back to ~/.localott/data/transcode on
+# plain runs or when the runtime dir hasn't been created by systemd.
+_RUNTIME_TRANSCODE = Path("/run/localott/transcode")
+TRANSCODE_DIR = (_RUNTIME_TRANSCODE if Path("/run/localott").is_dir()
+                 else paths.data_root() / "data" / "transcode")
 TRANSCODE_DIR.mkdir(parents=True, exist_ok=True)
 
 SEG_SECONDS = 4
-_CACHE_CAP_BYTES = 10 * 1024**3  # ~10 GB soft cap, oldest segments evicted first
+# Keep segment cache small on RPi 3B+ (1 GB RAM, tmpfs-backed transcode dir).
+# 500 MB holds ~200 segments at 1080p — more than enough for one active stream.
+_CACHE_CAP_BYTES = 500 * 1024 * 1024
 _FF_TIMEOUT = 180               # per-segment ffmpeg wall-clock guard (s)
 _PREFETCH_AHEAD = 5             # segments to warm up after each served segment
 
@@ -562,7 +570,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
                 "-b:v", bv, "-maxrate", bv, "-bufsize", bufsize]
 
     cmd += ["-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-ac", "2", "-b:a", "160k",
+            "-c:a", "aac", "-ac", "2", "-b:a", "128k",
             "-af", "aresample=async=1",
             "-output_ts_offset", str(segstart),
             "-muxdelay", "0", "-muxpreload", "0",
