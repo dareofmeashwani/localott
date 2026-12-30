@@ -39,10 +39,10 @@ import scanner
 TRANSCODE_DIR = paths.data_root() / "data" / "transcode"
 TRANSCODE_DIR.mkdir(parents=True, exist_ok=True)
 
-SEG_SECONDS = 6
+SEG_SECONDS = 4
 _CACHE_CAP_BYTES = 10 * 1024**3  # ~10 GB soft cap, oldest segments evicted first
 _FF_TIMEOUT = 180               # per-segment ffmpeg wall-clock guard (s)
-_PREFETCH_AHEAD = 3             # segments to warm up after each served segment
+_PREFETCH_AHEAD = 5             # segments to warm up after each served segment
 
 # Direct-play gates. Container is keyed off the real file extension because
 # ffprobe reports both .mkv and .webm as "matroska,webm" and can't tell them
