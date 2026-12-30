@@ -50,7 +50,8 @@ function AppContent() {
   const [scanCount, setScanCount]             = useState(0)
   const pollRef                               = useRef(null)
 
-  // Poll scan status; pause when tab is hidden, resume on visibility
+  // Poll scan status every 30s when idle, every 3s while a scan is active.
+  // Pauses when the tab is hidden, resumes immediately on visibility.
   useEffect(() => {
     const tick = async () => {
       if (document.hidden) return
@@ -58,8 +59,10 @@ function AppContent() {
         const res = await api.getScanStatus()
         setScanning(res.scanning)
         setScanCount(res.videos_found ?? 0)
-      } catch {}
-      pollRef.current = setTimeout(tick, 6000)
+        pollRef.current = setTimeout(tick, res.scanning ? 3000 : 30000)
+      } catch {
+        pollRef.current = setTimeout(tick, 30000)
+      }
     }
     tick()
     const onVisible = () => {
