@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { MediaPlayer, MediaProvider, Track } from '@vidstack/react'
-import { defaultLayoutIcons, DefaultVideoLayout } from '@vidstack/react/player/layouts/default'
+import { defaultLayoutIcons, DefaultVideoLayout, DefaultMenuSection, DefaultMenuRadioGroup } from '@vidstack/react/player/layouts/default'
 import Hls from 'hls.js'
 import '@vidstack/react/player/styles/default/theme.css'
 import '@vidstack/react/player/styles/default/layouts/video.css'
@@ -177,7 +177,7 @@ export default function Watch() {
   const imageSubs = info?.subtitles?.filter(s => s.burn_only) ?? []
   const qualities = info?.qualities ?? []
   const hasTrackMenu = info?.mode === 'hls' && (
-    (info.audio?.length ?? 0) > 1 || imageSubs.length > 0 || qualities.length > 1
+    (info.audio?.length ?? 0) > 1 || imageSubs.length > 0
   )
 
   // Capture the underlying <video> element and inject the local hls.js build
@@ -479,7 +479,23 @@ export default function Watch() {
                 />
               ))}
             </MediaProvider>
-            <DefaultVideoLayout icons={defaultLayoutIcons} />
+            <DefaultVideoLayout
+              icons={defaultLayoutIcons}
+              slots={qualities.length > 1 ? {
+                settingsMenuItemsEnd: (
+                  <DefaultMenuSection label="Quality">
+                    <DefaultMenuRadioGroup
+                      value={qHeight != null ? String(qHeight) : 'orig'}
+                      options={qualities.map(q => ({
+                        label: q.label,
+                        value: q.height != null ? String(q.height) : 'orig',
+                      }))}
+                      onChange={v => switchVariant(audioIdx, burnIdx, v === 'orig' ? null : Number(v))}
+                    />
+                  </DefaultMenuSection>
+                ),
+              } : undefined}
+            />
           </MediaPlayer>
         ) : (
           <div className={styles.playerLoading} />
@@ -520,18 +536,6 @@ export default function Watch() {
                         className={`${styles.trackItem} ${s.index === burnIdx ? styles.trackActive : ''}`}
                         onClick={() => switchVariant(audioIdx, s.index)}
                       >{trackLabel(s, `Subtitle ${s.index + 1}`)}</button>
-                    ))}
-                  </>
-                )}
-                {qualities.length > 1 && (
-                  <>
-                    <div className={styles.trackGroup}>Quality</div>
-                    {qualities.map(q => (
-                      <button
-                        key={q.height ?? 'orig'}
-                        className={`${styles.trackItem} ${q.height === qHeight ? styles.trackActive : ''}`}
-                        onClick={() => switchVariant(audioIdx, burnIdx, q.height)}
-                      >{q.label}</button>
                     ))}
                   </>
                 )}
