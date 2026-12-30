@@ -44,6 +44,7 @@ _STATE_FILE = paths.data_root() / "data" / "pretranscode_state.json"
 
 _lock         = threading.Lock()
 _stop_event   = threading.Event()
+_force_event  = threading.Event()   # set by manual /start to bypass window check
 _thread: threading.Thread | None = None
 
 # Set while a transcode is running; read by status().
@@ -274,7 +275,7 @@ def _transcode_one(video: dict) -> bool:
 
 def _loop() -> None:
     while not _stop_event.is_set():
-        if not _in_window():
+        if not _in_window() and not _force_event.is_set():
             _stop_event.wait(60)   # check again in one minute
             continue
 
@@ -304,19 +305,24 @@ def _loop() -> None:
 
 # ── public API ────────────────────────────────────────────────────────────────
 
-def start() -> None:
-    """Start the background scheduler thread (call once from lifespan)."""
+def start(force: bool = False) -> None:
+    """Start the background scheduler thread (call once from lifespan).
+    Pass force=True to run immediately regardless of the schedule window."""
     global _thread
+    if force:
+        _force_event.set()
     if _thread and _thread.is_alive():
         return
     _stop_event.clear()
     _thread = threading.Thread(target=_loop, daemon=True, name="pretranscode")
     _thread.start()
-    print(f"[pretranscode] Scheduler started — window {WINDOW_START:02d}:00–{WINDOW_END:02d}:00 local time")
+    mode = "manual override" if force else f"window {WINDOW_START:02d}:00–{WINDOW_END:02d}:00"
+    print(f"[pretranscode] Scheduler started — {mode}")
 
 
 def stop() -> None:
     """Signal the scheduler thread to exit cleanly."""
+    _force_event.clear()
     _stop_event.set()
 
 
@@ -328,6 +334,7 @@ def status() -> dict:
         cur = dict(_current) if _current else None
     return {
         "in_window":        _in_window(),
+        "forced":           _force_event.is_set(),
         "window":           f"{WINDOW_START:02d}:00–{WINDOW_END:02d}:00",
         "current":          cur,
         "pending_count":    len(pending),

@@ -211,14 +211,14 @@ def pretranscode_status():
 
 @app.post("/api/pretranscode/start")
 def pretranscode_start():
-    pretranscode_service.start()
-    return {"ok": True, "message": "Pretranscode scheduler started"}
+    pretranscode_service.start(force=True)
+    return {"ok": True, "message": "Pretranscode started (manual override — ignoring schedule window)"}
 
 
 @app.post("/api/pretranscode/stop")
 def pretranscode_stop():
     pretranscode_service.stop()
-    return {"ok": True, "message": "Pretranscode scheduler stopped (current job will finish)"}
+    return {"ok": True, "message": "Pretranscode stopped (current job will finish)"}
 
 
 @app.post("/api/refresh")
