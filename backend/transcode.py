@@ -598,6 +598,14 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", str(threads)]
     if _VT_DECODE and not venc:   # don't add hwaccel when overriding to sw encoder
         cmd += ["-hwaccel", "videotoolbox"]
+    elif do_scale:
+        # The RPi 3B+ has no hardware-accelerated decode on this path, so the full
+        # source frame is decoded in software before it can be shrunk — that decode,
+        # not the encode, is the real cost of a downscale. Skipping the in-loop
+        # deblocking filter roughly halves H.264 decode time on the Cortex-A53, and
+        # the dropped deblock detail is resampled away by the downscale, so it is
+        # visually free here.
+        cmd += ["-skip_loop_filter", "all"]
 
     # -fflags +fastseek: allow the demuxer to skip deep index rebuilding on
     # seek (safe here because -ss before -i already does container-level seek).
@@ -612,8 +620,10 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     need_align = (enc == "h264_v4l2m2m")
     _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p"
     # -16 makes width a multiple of 16 (required by h264_v4l2m2m) while
-    # preserving aspect ratio. Used for downscale encodes.
-    _SCALE = f"scale=-16:{target_height},format=yuv420p" if do_scale else None
+    # preserving aspect ratio. fast_bilinear is the cheapest swscale kernel —
+    # on the Pi's NEON units it is markedly faster than the default bicubic, and
+    # the slight quality loss is invisible once the frame is being shrunk anyway.
+    _SCALE = f"scale=-16:{target_height}:flags=fast_bilinear,format=yuv420p" if do_scale else None
 
     cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
 
