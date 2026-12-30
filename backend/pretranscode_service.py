@@ -133,9 +133,10 @@ def _output_path(source: str) -> Path:
 
 def _build_cmd(ff: str, source: str, part: Path, info: dict) -> list[str]:
     """Build the ffmpeg command for a full-file MP4 transcode."""
-    venc   = transcode._VENC
-    src_h  = (info.get("video") or {}).get("height")
-    n_aud  = len(info.get("audio", []))
+    venc      = transcode._VENC
+    src_h     = (info.get("video") or {}).get("height")
+    n_aud     = len(info.get("audio", []))
+    copy_video = info.get("copy_video", False)
 
     # Only text subtitles can go into an MP4 as mov_text.
     # Image subs (PGS, DVB) are silently dropped — they remain accessible via
@@ -145,7 +146,13 @@ def _build_cmd(ff: str, source: str, part: Path, info: dict) -> list[str]:
         if s.get("type") == "text"
     ]
 
-    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", source]
+    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error"]
+
+    # For non-copy paths decode faster by skipping loop filter (RPi / SW decode).
+    if not copy_video:
+        cmd += ["-skip_loop_filter", "all"]
+
+    cmd += ["-i", source]
 
     # Map: one video, all audio tracks, text subs only
     cmd += ["-map", "0:v:0"]
@@ -155,7 +162,11 @@ def _build_cmd(ff: str, source: str, part: Path, info: dict) -> list[str]:
         cmd += ["-map", f"0:s:{s_idx}"]
 
     # ── video encoding ──────────────────────────────────────────────────────
-    if venc == "h264_videotoolbox":
+    if copy_video:
+        # Source is already H.264 8-bit — stream copy, no re-encode needed.
+        # Remux from MKV/AVI/etc. to MP4 takes seconds regardless of file size.
+        cmd += ["-c:v", "copy"]
+    elif venc == "h264_videotoolbox":
         # Apple VideoToolbox hardware encoder: very fast, good quality.
         cmd += ["-c:v", "h264_videotoolbox", "-q:v", "60", "-pix_fmt", "yuv420p"]
     elif venc == "h264_v4l2m2m":
@@ -164,10 +175,10 @@ def _build_cmd(ff: str, source: str, part: Path, info: dict) -> list[str]:
         cmd += ["-vf", "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p"]
         cmd += ["-c:v", "h264_v4l2m2m", "-b:v", bv]
     else:
-        # libx264 software fallback.  "fast" balances encode time vs quality
-        # for a background one-time job (slower than superfast but visibly better).
-        cmd += ["-c:v", "libx264", "-preset", "fast", "-crf", "23",
-                "-profile:v", "high", "-pix_fmt", "yuv420p"]
+        # libx264 software fallback. veryfast preset is ~3× faster than fast
+        # with only marginal quality difference for a one-time background job.
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", "0"]
 
     # ── audio ───────────────────────────────────────────────────────────────
     # Convert all tracks to stereo AAC — plays on every device and browser.
