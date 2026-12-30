@@ -121,18 +121,29 @@ _load_probe_cache()
 
 _seg_locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
 _seg_locks_guard = threading.Lock()
-# Separate semaphores so background prefetch never starves a player seek.
-# On RPi 3B+, keep both at 1 — one transcode at a time finishes faster than
-# two competing for the same 4 cores.
-_ff_semaphore_demand   = threading.Semaphore(1)
-_ff_semaphore_prefetch = threading.Semaphore(1)
 
-# Background prefetch pool — 2 workers pre-transcode upcoming segments after
-# each request so sequential playback and short forward seeks never stall.
-# Prefetch workers use _ff_semaphore_prefetch, demand uses _ff_semaphore_demand,
-# keeping seeks responsive even when prefetch is busy.
+# ── transcode concurrency ────────────────────────────────────────────────────
+# Buffer-ahead only works if segments are produced FASTER than they play back.
+# hls.js loads fragments serially, so if one 4s segment takes ≥4s to transcode
+# the browser can never build a lead — every fetch arrives "just in time".
+# We therefore let prefetch run several encodes in PARALLEL across cores to get
+# ahead of the playhead, while the demand path (the segment the player is
+# actively waiting for) keeps full-CPU priority.
+_CPU = os.cpu_count() or 2
+# Prefetch runs up to this many encodes at once. Reserve ~2 cores for the demand
+# transcode + the server itself; floor of 1 so single-/dual-core boxes still work.
+_PREFETCH_PARALLEL = max(1, _CPU - 2)
+# Bound each prefetch encode's thread count so N parallel ones don't oversubscribe
+# the CPU. Demand transcodes always use -threads 0 (all cores) for fastest response.
+_PREFETCH_THREADS = max(1, _CPU // _PREFETCH_PARALLEL)
+
+# Demand = the segment the player is blocked on; always 1 at full speed.
+_ff_semaphore_demand   = threading.Semaphore(1)
+# Prefetch = look-ahead; parallel so the read-ahead buffer fills fast.
+_ff_semaphore_prefetch = threading.Semaphore(_PREFETCH_PARALLEL)
+
 _prefetch_executor = concurrent.futures.ThreadPoolExecutor(
-    max_workers=2, thread_name_prefix="pf-seg"
+    max_workers=_PREFETCH_PARALLEL, thread_name_prefix="pf-seg"
 )
 _prefetch_scheduled: set[str] = set()
 _prefetch_guard = threading.Lock()
@@ -552,14 +563,14 @@ def _bufsize_for(bv: str) -> str:
 
 def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
                        audio_idx: int, burn_sub: int | None, tmp: Path,
-                       venc: str | None = None) -> list[str]:
+                       venc: str | None = None, threads: int = 0) -> list[str]:
     segstart = n * SEG_SECONDS
     bv = _bitrate_for((info.get("video") or {}).get("height"))
 
     bufsize = _bufsize_for(bv)
     enc = venc or _VENC   # caller can override the global encoder (e.g. libx264 fallback)
 
-    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "0"]
+    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", str(threads)]
     if _VT_DECODE and not venc:   # don't add hwaccel when overriding to sw encoder
         cmd += ["-hwaccel", "videotoolbox"]
 
@@ -716,8 +727,8 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
         if out.exists() and out.stat().st_size > 0:
             return  # already cached by the time the worker ran
 
-        # Acquire the per-segment lock and the global ff semaphore exactly as
-        # ensure_segment does, so we never exceed 3 concurrent ffmpeg processes.
+        # Acquire the per-segment lock and the prefetch semaphore so background
+        # encodes stay within _PREFETCH_PARALLEL and never starve the demand path.
         with _seg_lock(key):
             if out.exists() and out.stat().st_size > 0:
                 return
@@ -731,7 +742,8 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
             if not ff:
                 return
             tmp = out.parent / f"{out.name}.part"
-            cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp)
+            cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx,
+                                     burn_sub, tmp, threads=_PREFETCH_THREADS)
             with _ff_semaphore_prefetch:
                 r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
             if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
@@ -747,13 +759,15 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
 
 # ── WebVTT subtitle sidecars ─────────────────────────────────────────────────────
 
-def warm_up(video_id: str, variant: str, count: int = 3) -> None:
-    """Pre-transcode the first `count` segments via the prefetch pool.
+def warm_up(video_id: str, variant: str, count: int = _PREFETCH_AHEAD) -> None:
+    """Pre-transcode the first `count` segments via the parallel prefetch pool.
 
-    Called from stream_info so seg0–segN are being transcoded in the background
-    while the frontend loads the M3U8 and sets up hls.js (~1–2s window).
-    By the time hls.js makes its first segment request the segment is likely ready,
-    eliminating the initial cold-start stall.
+    Called from stream_info so seg0..seg{count-1} are transcoded in the
+    background (several in parallel) while the frontend loads the M3U8 and sets
+    up hls.js (~1-2s window). By the time hls.js starts fetching, a full
+    read-ahead buffer's worth of segments is already cached, so hls.js can load
+    them back-to-back (instant cache hits) and fill its forward buffer at once
+    instead of waiting on a realtime transcode per fragment.
     """
     for n in range(count):
         _schedule_prefetch(video_id, variant, n)

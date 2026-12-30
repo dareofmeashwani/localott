@@ -795,10 +795,12 @@ async def stream_info(video_id: str):
     """Probe the file and decide direct-play vs HLS transcode (+track/sub lists)."""
     try:
         info = await run_in_threadpool(transcode.probe, video_id)
-        # Pre-transcode the first 3 segments in the background so they're ready
-        # when hls.js makes its first request (~1-2s after the Watch page loads).
+        # Pre-transcode a full read-ahead buffer's worth of segments in the
+        # background so they're cached before hls.js starts fetching — lets the
+        # browser fill its forward buffer from cache hits instead of waiting on
+        # a realtime transcode per fragment.
         if info.get("mode") == "hls":
-            transcode.warm_up(video_id, info.get("default_variant", "a0-snone"), 3)
+            transcode.warm_up(video_id, info.get("default_variant", "a0-snone"))
         return info
     except FileNotFoundError:
         raise HTTPException(404, "Video not found")
