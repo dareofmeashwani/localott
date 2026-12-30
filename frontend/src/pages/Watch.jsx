@@ -184,6 +184,8 @@ export default function Watch() {
       // or two to produce, and independently-encoded segments can leave tiny
       // joins. Make hls.js patient and tolerant so seeking doesn't stall.
       provider.config = {
+        maxBufferLength: 10,            // keep 10s buffered (≥2 segments) ahead of playback
+        startFragPrefetch: true,        // fetch next segment before play() is called
         maxBufferHole: 1,               // jump gaps up to 1s at segment joins
         maxFragLookUpTolerance: 0.5,
         fragLoadingTimeOut: 60000,      // allow slow cold transcodes on seek
