@@ -11,15 +11,20 @@ let _lanBase = null
   } catch {}
 })()
 
+// A bare IPv4 literal like 192.168.1.50 is the one host form a Chromecast on
+// the same LAN can always reach without DNS/mDNS. localhost, .local names, and
+// any other hostname are NOT routable from the (separate) Cast device.
+function isIpv4(h) {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(h)
+}
+
 // Absolute base for media URLs sent to Cast receivers.
 function mediaBase() {
   if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL
-  // If accessed via loopback, substitute the real LAN IP so the Chromecast
-  // (a separate device) can actually reach the server.
-  if (_lanBase) {
-    const h = window.location.hostname
-    if (h === 'localhost' || h === '127.0.0.1' || h.startsWith('::')) return _lanBase
-  }
+  // Whenever the page isn't served from a bare IPv4 (localhost on the Mac dev
+  // box, or a raspberrypi.local / hostname URL on the Pi), substitute the
+  // server-reported LAN IP so Cast media URLs are always routable.
+  if (_lanBase && !isIpv4(window.location.hostname)) return _lanBase
   return window.location.origin
 }
 
