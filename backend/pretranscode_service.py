@@ -180,7 +180,8 @@ def _build_cmd(ff: str, source: str, part: Path, info: dict) -> list[str]:
     # ── output ──────────────────────────────────────────────────────────────
     # +faststart moves the MP4 index to the front so HTTP servers can seek
     # without downloading the entire file first.
-    cmd += ["-movflags", "+faststart", str(part)]
+    # -f mp4 is explicit because the .part extension is not recognized by ffmpeg.
+    cmd += ["-movflags", "+faststart", "-f", "mp4", str(part)]
     return cmd
 
 
@@ -290,12 +291,15 @@ def _transcode_one(video: dict) -> bool:
 # ── scheduler loop ────────────────────────────────────────────────────────────
 
 def _loop() -> None:
+    # Tracks paths that failed in this run so force mode doesn't spin on the same file.
+    session_failed: set[str] = set()
+
     while not _stop_event.is_set():
         if not _in_window() and not _force_event.is_set():
             _stop_event.wait(60)   # check again in one minute
             continue
 
-        pending = _get_pending()
+        pending = [v for v in _get_pending() if v["path"] not in session_failed]
         if not pending:
             _stop_event.wait(300)  # nothing to do; sleep 5 min then recheck
             continue
@@ -311,6 +315,7 @@ def _loop() -> None:
                 completed.append(source)
             state.get("errors", {}).pop(source, None)
         else:
+            session_failed.add(source)
             state.setdefault("errors", {})[source] = {
                 "reason":    "ffmpeg failed",
                 "failed_at": datetime.datetime.now().isoformat(),
