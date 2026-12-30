@@ -79,6 +79,8 @@ _M3U8_TTL   = 600.0   # 10 minutes
 
 # ── probe cache disk persistence ─────────────────────────────────────────────
 _PROBE_CACHE_FILE = paths.data_root() / "data" / "probe_cache.json"
+# Bump this whenever _build_info() gains new fields so stale cache entries are discarded.
+_PROBE_CACHE_VERSION = 2
 
 
 def _load_probe_cache() -> None:
@@ -86,10 +88,11 @@ def _load_probe_cache() -> None:
     try:
         if _PROBE_CACHE_FILE.exists():
             data = json.loads(_PROBE_CACHE_FILE.read_text())
-            if isinstance(data, dict):
+            if isinstance(data, dict) and data.get("__version__") == _PROBE_CACHE_VERSION:
+                entries = {k: v for k, v in data.items() if k != "__version__"}
                 with _probe_lock:
-                    _probe_cache.update(data)
-                print(f"[transcode] Loaded {len(data)} probe entries from cache")
+                    _probe_cache.update(entries)
+                print(f"[transcode] Loaded {len(entries)} probe entries from cache")
     except Exception as e:
         print(f"[transcode] Could not load probe cache: {e}")
 
@@ -108,6 +111,7 @@ def _save_probe_cache_bg() -> None:
         try:
             with _probe_lock:
                 snapshot = dict(_probe_cache)
+            snapshot["__version__"] = _PROBE_CACHE_VERSION
             tmp = _PROBE_CACHE_FILE.with_suffix(".tmp")
             _PROBE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(snapshot, ensure_ascii=False))
@@ -452,8 +456,12 @@ def probe(video_id: str) -> dict:
 
     with _probe_lock:
         cached = _probe_cache.get(video_id)
-        if cached and cached.get("mtime") == mtime:
-            info = dict(cached["info"])
+        cached_info = cached and cached.get("info", {})
+        # Invalidate if mtime changed OR if the entry predates the qualities field.
+        cache_hit = (cached and cached.get("mtime") == mtime
+                     and (cached_info.get("mode") != "hls" or "qualities" in cached_info))
+        if cache_hit:
+            info = dict(cached_info)
             # Fast path: return immediately when ext_subs cache is still fresh.
             # Skips the directory glob (slow on SD card) on every segment request.
             if (now - _ext_subs_ts.get(video_id, 0)) < _EXT_SUBS_TTL:
