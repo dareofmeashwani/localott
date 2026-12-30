@@ -148,7 +148,7 @@ _prefetch_executor = concurrent.futures.ThreadPoolExecutor(
 _prefetch_scheduled: set[str] = set()
 _prefetch_guard = threading.Lock()
 
-_VARIANT_RE = re.compile(r"^a(\d+)-s(none|burn\d+)$")
+_VARIANT_RE = re.compile(r"^a(\d+)(?:-q(\d+))?-s(none|burn\d+)$")
 
 
 # ── hardware acceleration selection (once at import, cross-platform) ─────────────
@@ -307,6 +307,13 @@ def _build_info(video_id: str, path: str, ext: str) -> dict:
         default_a = next((a["index"] for a in audio if a.get("default")),
                          audio[0]["index"] if audio else 0)
         info["default_variant"] = f"a{default_a}-snone"
+        # Offer lower quality levels the user can select to reduce buffering.
+        # Only list levels that are actually smaller than the source.
+        src_h = (video or {}).get("height")
+        steps = [h for h in (1080, 720, 480, 360) if src_h and h < src_h]
+        info["qualities"] = [{"label": "Original", "height": None}] + [
+            {"label": f"{h}p", "height": h} for h in steps
+        ]
     return info
 
 
@@ -512,14 +519,19 @@ def playlist(video_id: str, variant: str) -> str:
 
 
 # ── segment transcoding ─────────────────────────────────────────────────────────
-def parse_variant(variant: str) -> tuple[int, int | None]:
+def parse_variant(variant: str) -> tuple[int, int | None, int | None]:
+    """Return (audio_idx, burn_sub_idx, target_height).
+    target_height=None means encode at source resolution.
+    Old format ``a{n}-s…`` (no -q) is accepted for cached-segment back-compat.
+    """
     m = _VARIANT_RE.match(variant)
     if not m:
         raise ValueError(f"bad variant: {variant}")
-    audio_idx = int(m.group(1))
-    s = m.group(2)
+    audio_idx    = int(m.group(1))
+    target_height = int(m.group(2)) if m.group(2) else None
+    s = m.group(3)
     burn = None if s == "none" else int(s[len("burn"):])
-    return audio_idx, burn
+    return audio_idx, burn, target_height
 
 
 def segment_path(video_id: str, variant: str, n: int) -> Path:
@@ -563,9 +575,14 @@ def _bufsize_for(bv: str) -> str:
 
 def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
                        audio_idx: int, burn_sub: int | None, tmp: Path,
-                       venc: str | None = None, threads: int = 0) -> list[str]:
+                       venc: str | None = None, threads: int = 0,
+                       target_height: int | None = None) -> list[str]:
     segstart = n * SEG_SECONDS
-    bv = _bitrate_for((info.get("video") or {}).get("height"))
+    src_height = (info.get("video") or {}).get("height")
+    # Scale only when target is explicitly lower than the source.
+    do_scale = target_height and src_height and target_height < src_height
+    # Bitrate is based on the TRANSCODED height so a 480p encode uses 480p budget.
+    bv = _bitrate_for(target_height if do_scale else src_height)
 
     bufsize = _bufsize_for(bv)
     enc = venc or _VENC   # caller can override the global encoder (e.g. libx264 fallback)
@@ -586,11 +603,17 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     # crop down to the nearest 16-aligned size (visually imperceptible change).
     need_align = (enc == "h264_v4l2m2m")
     _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p"
+    # -16 makes width a multiple of 16 (required by h264_v4l2m2m) while
+    # preserving aspect ratio. Used for downscale encodes.
+    _SCALE = f"scale=-16:{target_height},format=yuv420p" if do_scale else None
 
     cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
 
     if burn_sub is not None:
-        if need_align:
+        if do_scale:
+            # Scale first, then burn subtitle on top.
+            vf = f"[0:v:0]{_SCALE}[sv];[sv][0:s:{burn_sub}]overlay[vo]"
+        elif need_align:
             vf = f"[0:v:0][0:s:{burn_sub}]overlay[_ov];[_ov]{_ALIGN}[vo]"
         else:
             vf = f"[0:v:0][0:s:{burn_sub}]overlay[vo]"
@@ -598,7 +621,9 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
                 "-map", "[vo]", "-map", f"0:a:{audio_idx}?"]
     else:
         cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?"]
-        if need_align:
+        if do_scale:
+            cmd += ["-vf", _SCALE]
+        elif need_align:
             cmd += ["-vf", _ALIGN]
 
     if enc == "libx264":
@@ -630,7 +655,7 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
     video = scanner.by_id(video_id)
     if not video:
         raise FileNotFoundError("video not found")
-    audio_idx, burn_sub = parse_variant(variant)
+    audio_idx, burn_sub, target_height = parse_variant(variant)
 
     out = segment_path(video_id, variant, n)
     if out.exists() and out.stat().st_size > 0:
@@ -650,7 +675,8 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
         if not ff:
             raise RuntimeError("ffmpeg not available")
         tmp = out.parent / f"{out.name}.part"
-        cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp)
+        cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp,
+                                 target_height=target_height)
         with _ff_semaphore_demand:
             r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
         if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
@@ -658,13 +684,11 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
                 tmp.unlink()
             err = r.stderr.decode("utf-8", "ignore")[:500] if r.stderr else ""
             print(f"[transcode] ffmpeg failed {video_id} seg{n} rc={r.returncode}: {err}")
-            # If a hardware encoder was used, retry once with libx264 — the HW
-            # device may be busy or fail for a specific input even if the startup
-            # test passed (e.g. /dev/video10 acquired by another process).
             if _VENC != "libx264":
                 print(f"[transcode] Retrying seg{n} with libx264 fallback")
                 cmd2 = _build_segment_cmd(ff, video["path"], info, n,
-                                          audio_idx, burn_sub, tmp, venc="libx264")
+                                          audio_idx, burn_sub, tmp, venc="libx264",
+                                          target_height=target_height)
                 with _ff_semaphore_demand:
                     r2 = subprocess.run(cmd2, capture_output=True, timeout=_FF_TIMEOUT)
                 if r2.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
@@ -735,7 +759,7 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
             video = scanner.by_id(video_id)
             if not video:
                 return
-            audio_idx, burn_sub = parse_variant(variant)
+            audio_idx, burn_sub, target_height = parse_variant(variant)
             out.parent.mkdir(parents=True, exist_ok=True)
             info = probe(video_id)
             ff = paths.bundled_bin("ffmpeg")
@@ -743,7 +767,8 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
                 return
             tmp = out.parent / f"{out.name}.part"
             cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx,
-                                     burn_sub, tmp, threads=_PREFETCH_THREADS)
+                                     burn_sub, tmp, threads=_PREFETCH_THREADS,
+                                     target_height=target_height)
             with _ff_semaphore_prefetch:
                 r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
             if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:

@@ -63,6 +63,7 @@ export default function Watch() {
   const [info, setInfo] = useState(null)
   const [audioIdx, setAudioIdx] = useState(0)
   const [burnIdx, setBurnIdx] = useState(null)
+  const [qHeight, setQHeight] = useState(null)   // null = original quality
   const [tracksOpen, setTracksOpen] = useState(false)
   const pendingSeekRef = useRef(null)
 
@@ -120,6 +121,7 @@ export default function Watch() {
     setInfo(null)
     setAudioIdx(0)
     setBurnIdx(null)
+    setQHeight(null)
     setTracksOpen(false)
     api.getStreamInfo(id).then(i => {
       setInfo(i)
@@ -157,9 +159,9 @@ export default function Watch() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [countdown])
 
-  // Current HLS variant (audio track + optional burned subtitle)
+  // Current HLS variant (audio + optional quality scale + optional burned subtitle)
   const variant = info?.mode === 'hls'
-    ? `a${audioIdx}-s${burnIdx == null ? 'none' : 'burn' + burnIdx}`
+    ? `a${audioIdx}${qHeight != null ? '-q' + qHeight : ''}-s${burnIdx == null ? 'none' : 'burn' + burnIdx}`
     : null
 
   // Media source for the player: raw file (direct) or HLS playlist (transcode)
@@ -173,7 +175,10 @@ export default function Watch() {
 
   const textSubs = info?.subtitles?.filter(s => s.type === 'text') ?? []
   const imageSubs = info?.subtitles?.filter(s => s.burn_only) ?? []
-  const hasTrackMenu = info?.mode === 'hls' && ((info.audio?.length ?? 0) > 1 || imageSubs.length > 0)
+  const qualities = info?.qualities ?? []
+  const hasTrackMenu = info?.mode === 'hls' && (
+    (info.audio?.length ?? 0) > 1 || imageSubs.length > 0 || qualities.length > 1
+  )
 
   // Capture the underlying <video> element and inject the local hls.js build
   const onProviderChange = useCallback((provider) => {
@@ -400,11 +405,12 @@ export default function Watch() {
     return () => el.removeEventListener('loadeddata', onLoaded)
   }, [variant])
 
-  const switchVariant = (nextAudio, nextBurn) => {
+  const switchVariant = (nextAudio, nextBurn, nextQuality = qHeight) => {
     const el = videoRef.current
     pendingSeekRef.current = el ? el.currentTime : null
     setAudioIdx(nextAudio)
     setBurnIdx(nextBurn)
+    setQHeight(nextQuality)
     setTracksOpen(false)
   }
 
@@ -514,6 +520,18 @@ export default function Watch() {
                         className={`${styles.trackItem} ${s.index === burnIdx ? styles.trackActive : ''}`}
                         onClick={() => switchVariant(audioIdx, s.index)}
                       >{trackLabel(s, `Subtitle ${s.index + 1}`)}</button>
+                    ))}
+                  </>
+                )}
+                {qualities.length > 1 && (
+                  <>
+                    <div className={styles.trackGroup}>Quality</div>
+                    {qualities.map(q => (
+                      <button
+                        key={q.height ?? 'orig'}
+                        className={`${styles.trackItem} ${q.height === qHeight ? styles.trackActive : ''}`}
+                        onClick={() => switchVariant(audioIdx, burnIdx, q.height)}
+                      >{q.label}</button>
                     ))}
                   </>
                 )}
