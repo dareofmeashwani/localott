@@ -318,6 +318,17 @@ def _build_info(video_id: str, path: str, ext: str) -> dict:
         info["qualities"] = [{"label": "Original", "height": None}] + [
             {"label": f"{h}p", "height": h} for h in steps
         ]
+        # Mark when the video stream can be remuxed (copied) without re-encoding.
+        # Applies when the video codec is H.264 8-bit — the only reason we're in HLS
+        # mode is an incompatible container or audio track, not the video itself.
+        # copy_video=True → ffmpeg will use -c:v copy for the "Original" quality
+        # level, reducing per-segment time from seconds to milliseconds.
+        vid = video or {}
+        pix = vid.get("pix_fmt")
+        info["copy_video"] = (
+            vid.get("codec") == "h264"
+            and (pix is None or pix in _DIRECT_8BIT_PIX)
+        )
     return info
 
 
@@ -584,7 +595,8 @@ def _bufsize_for(bv: str) -> str:
 def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
                        audio_idx: int, burn_sub: int | None, tmp: Path,
                        venc: str | None = None, threads: int = 0,
-                       target_height: int | None = None) -> list[str]:
+                       target_height: int | None = None,
+                       copy_video: bool = False) -> list[str]:
     segstart = n * SEG_SECONDS
     src_height = (info.get("video") or {}).get("height")
     # Scale only when target is explicitly lower than the source.
@@ -594,9 +606,14 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
 
     bufsize = _bufsize_for(bv)
     enc = venc or _VENC   # caller can override the global encoder (e.g. libx264 fallback)
+    # copy_video skips the video encode entirely (-c:v copy). Only valid when no
+    # scale is requested — scaling requires a decode+encode cycle regardless.
+    use_copy = copy_video and not do_scale and burn_sub is None
 
     cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", str(threads)]
-    if _VT_DECODE and not venc:   # don't add hwaccel when overriding to sw encoder
+    if use_copy:
+        pass   # no decode flags needed — video bitstream is copied verbatim
+    elif _VT_DECODE and not venc:   # don't add hwaccel when overriding to sw encoder
         cmd += ["-hwaccel", "videotoolbox"]
     elif do_scale:
         # The RPi 3B+ has no hardware-accelerated decode on this path, so the full
@@ -617,7 +634,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     # of 16. Many MKV rips have heights like 1076, 818, 1038, etc. which are not
     # 16-aligned and cause the hardware encoder to fail. We use a scale filter to
     # crop down to the nearest 16-aligned size (visually imperceptible change).
-    need_align = (enc == "h264_v4l2m2m")
+    need_align = (enc == "h264_v4l2m2m") and not use_copy
     _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p"
     # -16 makes width a multiple of 16 (required by h264_v4l2m2m) while
     # preserving aspect ratio. fast_bilinear is the cheapest swscale kernel —
@@ -627,7 +644,13 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
 
     cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
 
-    if burn_sub is not None:
+    if use_copy:
+        # Remux: copy video bitstream directly, no decode/encode — 10-50× faster.
+        # burn_sub is excluded from use_copy above so subtitle overlay always
+        # goes through the full encode path.
+        cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?",
+                "-c:v", "copy"]
+    elif burn_sub is not None:
         if do_scale:
             # Scale first, then burn subtitle on top.
             vf = f"[0:v:0]{_SCALE}[sv];[sv][0:s:{burn_sub}]overlay[vo]"
@@ -644,7 +667,9 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
         elif need_align:
             cmd += ["-vf", _ALIGN]
 
-    if enc == "libx264":
+    if use_copy:
+        pass   # no video encoder flags
+    elif enc == "libx264":
         # GOP = fps × SEG_SECONDS (assume 24fps). Keyframe at every segment
         # boundary prevents seek artifacts and reduces decoder work.
         # -tune zerolatency cuts encoder lookahead — lower latency on slow hardware.
@@ -659,7 +684,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
         cmd += ["-c:v", _VENC, "-profile:v", "high",
                 "-b:v", bv, "-maxrate", bv, "-bufsize", bufsize]
 
-    cmd += ["-pix_fmt", "yuv420p",
+    cmd += ([] if use_copy else ["-pix_fmt", "yuv420p"]) + [
             "-c:a", "aac", "-ac", "2", "-b:a", "128k",
             "-af", "aresample=async=1",
             "-output_ts_offset", str(segstart),
@@ -692,9 +717,10 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
         ff = paths.bundled_bin("ffmpeg")
         if not ff:
             raise RuntimeError("ffmpeg not available")
+        copy_video = info.get("copy_video", False)
         tmp = out.parent / f"{out.name}.part"
         cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp,
-                                 target_height=target_height)
+                                 target_height=target_height, copy_video=copy_video)
         with _ff_semaphore_demand:
             r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
         if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
@@ -706,7 +732,7 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
                 print(f"[transcode] Retrying seg{n} with libx264 fallback")
                 cmd2 = _build_segment_cmd(ff, video["path"], info, n,
                                           audio_idx, burn_sub, tmp, venc="libx264",
-                                          target_height=target_height)
+                                          target_height=target_height, copy_video=False)
                 with _ff_semaphore_demand:
                     r2 = subprocess.run(cmd2, capture_output=True, timeout=_FF_TIMEOUT)
                 if r2.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
@@ -783,10 +809,11 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
             ff = paths.bundled_bin("ffmpeg")
             if not ff:
                 return
+            copy_video = info.get("copy_video", False)
             tmp = out.parent / f"{out.name}.part"
             cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx,
                                      burn_sub, tmp, threads=_PREFETCH_THREADS,
-                                     target_height=target_height)
+                                     target_height=target_height, copy_video=copy_video)
             with _ff_semaphore_prefetch:
                 r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
             if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
