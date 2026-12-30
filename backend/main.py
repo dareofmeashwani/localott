@@ -794,7 +794,12 @@ async def stream_video(video_id: str, request: Request):
 async def stream_info(video_id: str):
     """Probe the file and decide direct-play vs HLS transcode (+track/sub lists)."""
     try:
-        return await run_in_threadpool(transcode.probe, video_id)
+        info = await run_in_threadpool(transcode.probe, video_id)
+        # Pre-transcode the first 3 segments in the background so they're ready
+        # when hls.js makes its first request (~1-2s after the Watch page loads).
+        if info.get("mode") == "hls":
+            transcode.warm_up(video_id, info.get("default_variant", "a0-snone"), 3)
+        return info
     except FileNotFoundError:
         raise HTTPException(404, "Video not found")
     except Exception as exc:
@@ -802,7 +807,7 @@ async def stream_info(video_id: str):
 
 
 @app.get("/api/stream/{video_id}/hls/{variant}/index.m3u8")
-def hls_playlist(video_id: str, variant: str):
+async def hls_playlist(video_id: str, variant: str):
     if not scanner.by_id(video_id):
         raise HTTPException(404, "Video not found")
     try:
@@ -813,7 +818,7 @@ def hls_playlist(video_id: str, variant: str):
     return Response(
         body,
         media_type="application/vnd.apple.mpegurl",
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "public, max-age=600"},
     )
 
 

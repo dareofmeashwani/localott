@@ -66,6 +66,17 @@ _IMAGE_SUBS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvdsub", "pgssub",
 _probe_cache: dict[str, dict] = {}
 _probe_lock = threading.Lock()
 
+# ext_subs are re-discovered at most once per minute — avoids a directory glob
+# on every segment request (every 4s), which is expensive on an SD card.
+_ext_subs_ts: dict[str, float] = {}
+_EXT_SUBS_TTL = 60.0
+
+# In-memory M3U8 playlist cache — the content only changes when the video
+# duration changes, which never happens during active playback.
+_m3u8_cache: dict[str, tuple[float, str]] = {}   # video_id → (monotonic_ts, body)
+_m3u8_lock  = threading.Lock()
+_M3U8_TTL   = 600.0   # 10 minutes
+
 # ── probe cache disk persistence ─────────────────────────────────────────────
 _PROBE_CACHE_FILE = paths.data_root() / "data" / "probe_cache.json"
 
@@ -411,6 +422,7 @@ def external_webvtt(video_id: str, n: int) -> Path:
 
 def probe(video_id: str) -> dict:
     """Probe + cache the playback decision for a video, keyed by (id, mtime)."""
+    now = time.monotonic()
     video = scanner.by_id(video_id)
     if not video:
         raise FileNotFoundError("video not found")
@@ -423,29 +435,42 @@ def probe(video_id: str) -> dict:
     with _probe_lock:
         cached = _probe_cache.get(video_id)
         if cached and cached.get("mtime") == mtime:
-            info = dict(cached["info"])  # shallow copy — we'll append external subs
+            info = dict(cached["info"])
+            # Fast path: return immediately when ext_subs cache is still fresh.
+            # Skips the directory glob (slow on SD card) on every segment request.
+            if (now - _ext_subs_ts.get(video_id, 0)) < _EXT_SUBS_TTL:
+                ext_subs = cached.get("ext_subs", [])
+                if ext_subs:
+                    info["subtitles"] = list(info.get("subtitles", [])) + ext_subs
+                return info
         else:
             info = None
 
     if info is None:
         info = _build_info(video_id, path, video.get("extension", ""))
-        with _probe_lock:
-            _probe_cache[video_id] = {"mtime": mtime, "info": info}
-        _save_probe_cache_bg()
-        info = dict(info)
 
-    # Always discover external .srt/.vtt files fresh — fast glob, picks up new files
-    # without requiring a full rescan or cache invalidation.
+    # Discover (or re-discover after TTL) external .srt/.vtt files
     ext_subs = _find_external_subs(path, video_id, len(info.get("subtitles", [])))
+    with _probe_lock:
+        _probe_cache[video_id] = {"mtime": mtime, "info": info, "ext_subs": ext_subs}
+        _ext_subs_ts[video_id] = now
+    _save_probe_cache_bg()
+
+    info = dict(info)
     if ext_subs:
         info["subtitles"] = list(info.get("subtitles", [])) + ext_subs
-
     return info
 
 
 # ── HLS playlist ────────────────────────────────────────────────────────────────
 def playlist(video_id: str, variant: str) -> str:
     """VOD media playlist on a fixed SEG_SECONDS grid from the known duration."""
+    now = time.monotonic()
+    with _m3u8_lock:
+        cached = _m3u8_cache.get(video_id)
+        if cached and (now - cached[0]) < _M3U8_TTL:
+            return cached[1]
+
     dur = scanner.load_duration(video_id) or 0.0
     full = int(dur // SEG_SECONDS)
     rem = dur - full * SEG_SECONDS
@@ -468,7 +493,11 @@ def playlist(video_id: str, variant: str) -> str:
         lines.append(f"#EXTINF:{seg_dur:.6f},")
         lines.append(f"seg{i}.ts")
     lines.append("#EXT-X-ENDLIST")
-    return "\n".join(lines) + "\n"
+    result = "\n".join(lines) + "\n"
+    if dur > 0:
+        with _m3u8_lock:
+            _m3u8_cache[video_id] = (now, result)
+    return result
 
 
 # ── segment transcoding ─────────────────────────────────────────────────────────
@@ -514,13 +543,20 @@ def _bitrate_for(height: int | None) -> str:
     return "8M"
 
 
+def _bufsize_for(bv: str) -> str:
+    """Double the target bitrate for the VBV buffer size."""
+    if bv.endswith('M'):
+        return f"{int(bv[:-1]) * 2}M"
+    return f"{int(bv[:-1]) * 2}k"   # e.g. "1500k" → "3000k"
+
+
 def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
                        audio_idx: int, burn_sub: int | None, tmp: Path,
                        venc: str | None = None) -> list[str]:
     segstart = n * SEG_SECONDS
     bv = _bitrate_for((info.get("video") or {}).get("height"))
 
-    bufsize = f"{int(bv.rstrip('M')) * 2}M"
+    bufsize = _bufsize_for(bv)
     enc = venc or _VENC   # caller can override the global encoder (e.g. libx264 fallback)
 
     cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "0"]
@@ -710,6 +746,19 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
 
 
 # ── WebVTT subtitle sidecars ─────────────────────────────────────────────────────
+
+def warm_up(video_id: str, variant: str, count: int = 3) -> None:
+    """Pre-transcode the first `count` segments via the prefetch pool.
+
+    Called from stream_info so seg0–segN are being transcoded in the background
+    while the frontend loads the M3U8 and sets up hls.js (~1–2s window).
+    By the time hls.js makes its first segment request the segment is likely ready,
+    eliminating the initial cold-start stall.
+    """
+    for n in range(count):
+        _schedule_prefetch(video_id, variant, n)
+
+
 def webvtt(video_id: str, sub_idx: int) -> Path:
     video = scanner.by_id(video_id)
     if not video:
@@ -754,6 +803,9 @@ def clear_all() -> int:
                 pass
     with _probe_lock:
         _probe_cache.clear()
+        _ext_subs_ts.clear()
+    with _m3u8_lock:
+        _m3u8_cache.clear()
     try:
         _PROBE_CACHE_FILE.unlink(missing_ok=True)
     except OSError:
