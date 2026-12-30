@@ -82,16 +82,32 @@ def _save_state(state: dict) -> None:
 
 
 def _get_pending() -> list[dict]:
-    """Return HLS-mode videos not yet processed, smallest first."""
+    """Return HLS-mode videos not yet processed, smallest first.
+    Files that errored are retried after 24 hours."""
     state    = _load_state()
     done     = set(state.get("completed", []))
-    errored  = set(state.get("errors", {}).keys())
+    errors   = state.get("errors", {})
+    now      = datetime.datetime.now()
 
     pending = []
     for video in scanner.all_videos():
         src = video.get("path", "")
-        if not src or src in done or src in errored:
+        if not src or src in done:
             continue
+        # Skip recently failed files; retry after 24 h (schedule only — manual override retries all)
+        if src in errors and not _force_event.is_set():
+            entry = errors[src]
+            failed_at_str = entry.get("failed_at") if isinstance(entry, dict) else None
+            if failed_at_str:
+                try:
+                    failed_at = datetime.datetime.fromisoformat(failed_at_str)
+                    if (now - failed_at).total_seconds() < 86400:
+                        continue
+                except ValueError:
+                    pass
+            else:
+                # Legacy string entry — treat as old enough to retry
+                pass
         try:
             info = transcode.probe(video["id"])
         except Exception:
@@ -295,7 +311,10 @@ def _loop() -> None:
                 completed.append(source)
             state.get("errors", {}).pop(source, None)
         else:
-            state.setdefault("errors", {})[source] = "ffmpeg failed"
+            state.setdefault("errors", {})[source] = {
+                "reason":    "ffmpeg failed",
+                "failed_at": datetime.datetime.now().isoformat(),
+            }
         _save_state(state)
 
         if not ok:
@@ -342,5 +361,8 @@ def status() -> dict:
                              for v in pending[:20]],
         "completed_count":  len(state.get("completed", [])),
         "error_count":      len(state.get("errors", {})),
-        "errors":           state.get("errors", {}),
+        "errors":           {
+            path: (entry if isinstance(entry, dict) else {"reason": entry})
+            for path, entry in state.get("errors", {}).items()
+        },
     }
