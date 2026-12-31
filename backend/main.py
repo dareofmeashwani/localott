@@ -106,11 +106,11 @@ async def lifespan(app: FastAPI):
         profile_store.create("Default", "#7c3aed", "🎬")
         print("[startup] Created default profile")
 
-    pretranscode_service.start()
+    pretranscode_service.startup()
 
     yield
     watcher.stop()
-    pretranscode_service.stop()
+    pretranscode_service.shutdown()
     torrent_downloader.shutdown()
 
 
