@@ -204,6 +204,11 @@ def _transcode_one(video: dict) -> bool:
 
     cmd = _build_cmd(ff, source, part, info)
 
+    # Acquire the shared HW encoder slot (blocking — pretranscode is background,
+    # it waits rather than races with an active streaming encode).
+    hw_acquired = (transcode._VENC == "h264_v4l2m2m")
+    if hw_acquired:
+        transcode._hw_enc_sem.acquire()
     try:
         r = subprocess.run(cmd, capture_output=True)
     except Exception as e:
@@ -213,6 +218,9 @@ def _transcode_one(video: dict) -> bool:
         with _lock:
             _current = None
         return False
+    finally:
+        if hw_acquired:
+            transcode._hw_enc_sem.release()
 
     with _lock:
         _current = None

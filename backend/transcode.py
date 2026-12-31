@@ -146,6 +146,12 @@ _ff_semaphore_demand   = threading.Semaphore(1)
 # Prefetch = look-ahead; parallel so the read-ahead buffer fills fast.
 _ff_semaphore_prefetch = threading.Semaphore(_PREFETCH_PARALLEL)
 
+# RPi V4L2 M2M hardware encoder has a single buffer pool — only one ffmpeg
+# process may use h264_v4l2m2m at a time.  Both demand and prefetch paths try
+# a non-blocking acquire; if the HW is busy they fall back to libx264 directly
+# instead of launching a doomed encode that fails with VIDIOC_REQBUFS.
+_hw_enc_sem = threading.Semaphore(1)
+
 _prefetch_executor = concurrent.futures.ThreadPoolExecutor(
     max_workers=_PREFETCH_PARALLEL, thread_name_prefix="pf-seg"
 )
@@ -719,15 +725,27 @@ def ensure_segment(video_id: str, variant: str, n: int) -> Path:
             raise RuntimeError("ffmpeg not available")
         copy_video = info.get("copy_video", False)
         tmp = out.parent / f"{out.name}.part"
+        # Non-blocking HW acquire: if another encode already holds the V4L2 slot,
+        # use libx264 directly — avoids a doomed attempt + retry cycle.
+        hw_acquired = (_VENC == "h264_v4l2m2m") and _hw_enc_sem.acquire(blocking=False)
+        effective_venc = None if hw_acquired else ("libx264" if _VENC == "h264_v4l2m2m" else None)
         cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx, burn_sub, tmp,
-                                 target_height=target_height, copy_video=copy_video)
-        with _ff_semaphore_demand:
-            r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
+                                 target_height=target_height, copy_video=copy_video,
+                                 venc=effective_venc)
+        try:
+            with _ff_semaphore_demand:
+                r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
+        finally:
+            if hw_acquired:
+                _hw_enc_sem.release()
         if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
             if tmp.exists():
                 tmp.unlink()
             err = r.stderr.decode("utf-8", "ignore")[:500] if r.stderr else ""
             print(f"[transcode] ffmpeg failed {video_id} seg{n} rc={r.returncode}: {err}")
+            if _VENC != "libx264" and not hw_acquired:
+                # Already used libx264 above; nothing more to try.
+                raise RuntimeError(f"ffmpeg segment failed: {err}")
             if _VENC != "libx264":
                 print(f"[transcode] Retrying seg{n} with libx264 fallback")
                 cmd2 = _build_segment_cmd(ff, video["path"], info, n,
@@ -811,11 +829,18 @@ def _do_prefetch(video_id: str, variant: str, n: int) -> None:
                 return
             copy_video = info.get("copy_video", False)
             tmp = out.parent / f"{out.name}.part"
+            hw_acquired = (_VENC == "h264_v4l2m2m") and _hw_enc_sem.acquire(blocking=False)
+            effective_venc = None if hw_acquired else ("libx264" if _VENC == "h264_v4l2m2m" else None)
             cmd = _build_segment_cmd(ff, video["path"], info, n, audio_idx,
                                      burn_sub, tmp, threads=_PREFETCH_THREADS,
-                                     target_height=target_height, copy_video=copy_video)
-            with _ff_semaphore_prefetch:
-                r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
+                                     target_height=target_height, copy_video=copy_video,
+                                     venc=effective_venc)
+            try:
+                with _ff_semaphore_prefetch:
+                    r = subprocess.run(cmd, capture_output=True, timeout=_FF_TIMEOUT)
+            finally:
+                if hw_acquired:
+                    _hw_enc_sem.release()
             if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
                 os.replace(tmp, out)
             elif tmp.exists():
