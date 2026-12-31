@@ -267,11 +267,23 @@ def _build_info(video_id: str, path: str, ext: str) -> dict:
             if disp.get("attached_pic"):       # cover art, not a real track
                 continue
             if video is None:
+                fps = None
+                for rate_key in ("avg_frame_rate", "r_frame_rate"):
+                    raw_rate = st.get(rate_key, "")
+                    try:
+                        num, den = raw_rate.split("/")
+                        fps_val = float(num) / float(den)
+                        if fps_val > 0:
+                            fps = round(fps_val, 3)
+                            break
+                    except Exception:
+                        pass
                 video = {
                     "codec":   st.get("codec_name"),
                     "pix_fmt": st.get("pix_fmt"),
                     "width":   st.get("width"),
                     "height":  st.get("height"),
+                    "fps":     fps,
                 }
         elif ctype == "audio":
             audio.append({
@@ -648,7 +660,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     # the slight quality loss is invisible once the frame is being shrunk anyway.
     _SCALE = f"scale=-16:{target_height}:flags=fast_bilinear,format=yuv420p" if do_scale else None
 
-    cmd += ["-fflags", "+fastseek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+    cmd += ["-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
 
     if use_copy:
         # Remux: copy video bitstream directly, no decode/encode — 10-50× faster.
@@ -676,12 +688,18 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     if use_copy:
         pass   # no video encoder flags
     elif enc == "libx264":
-        # GOP = fps × SEG_SECONDS (assume 24fps). Keyframe at every segment
-        # boundary prevents seek artifacts and reduces decoder work.
-        # -tune zerolatency cuts encoder lookahead — lower latency on slow hardware.
+        # GOP aligned to segment boundaries: one keyframe per segment, no extras.
+        # Use actual fps from probe; fall back to 24 for unknown sources.
+        fps = (info.get("video") or {}).get("fps") or 24.0
+        gop = max(1, round(fps * SEG_SECONDS))
+        # ipratio=1.0: IDR frames use the same QP as P-frames.
+        # The default ipratio=1.4 makes IDR frames noticeably sharper than
+        # P-frames; in per-segment independent encoding this causes a visible
+        # quality flash at every segment boundary (flicker).
         cmd += ["-c:v", "libx264", "-preset", "superfast", "-crf", "23",
                 "-tune", "zerolatency",
-                "-g", "96", "-keyint_min", "96", "-sc_threshold", "0"]
+                "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0",
+                "-x264opts", "ipratio=1.0:pbratio=1.0"]
     elif enc == "h264_v4l2m2m":
         # RPi V4L2 M2M hardware encoder: much faster than libx264.
         # Bitrate-controlled (no CRF); shorter GOP keeps seek accuracy sharp.
