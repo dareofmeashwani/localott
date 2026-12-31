@@ -211,7 +211,7 @@ def pretranscode_status():
 
 @app.post("/api/pretranscode/start")
 def pretranscode_start():
-    pretranscode_service.start(force=True)
+    pretranscode_service.start()
     return {"ok": True, "message": "Pretranscode started (manual override — ignoring schedule window)"}
 
 

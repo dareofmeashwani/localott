@@ -653,14 +653,26 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     # 16-aligned and cause the hardware encoder to fail. We use a scale filter to
     # crop down to the nearest 16-aligned size (visually imperceptible change).
     need_align = (enc == "h264_v4l2m2m") and not use_copy
-    _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p"
+    # setpts=PTS-STARTPTS resets timestamps to 0 from the first decoded frame.
+    # Without it, if ffmpeg's accurate_seek sets start_time to the keyframe PTS
+    # (not the first output frame's PTS), the output timestamps are shifted by
+    # the keyframe-to-segstart distance, causing the last frames of segment N to
+    # overlap with the first frames of segment N+1 — manifesting as "end of
+    # every segment repeating".
+    _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p,setpts=PTS-STARTPTS"
     # -16 makes width a multiple of 16 (required by h264_v4l2m2m) while
     # preserving aspect ratio. fast_bilinear is the cheapest swscale kernel —
     # on the Pi's NEON units it is markedly faster than the default bicubic, and
     # the slight quality loss is invisible once the frame is being shrunk anyway.
-    _SCALE = f"scale=-16:{target_height}:flags=fast_bilinear,format=yuv420p" if do_scale else None
+    _SCALE = f"scale=-16:{target_height}:flags=fast_bilinear,format=yuv420p,setpts=PTS-STARTPTS" if do_scale else None
 
-    cmd += ["-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+    # -accurate_seek: explicitly force ffmpeg to decode-and-discard frames
+    # between the nearest keyframe and segstart.  It is the default when
+    # transcoding, but some ffmpeg builds on DietPi/RPi have it unreliable
+    # for certain container+codec combinations, causing the keyframe-to-
+    # segstart frames to leak into the output and appear as "end of previous
+    # segment repeating at start of next segment".
+    cmd += ["-accurate_seek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
 
     if use_copy:
         # Remux: copy video bitstream directly, no decode/encode — 10-50× faster.
@@ -675,7 +687,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
         elif need_align:
             vf = f"[0:v:0][0:s:{burn_sub}]overlay[_ov];[_ov]{_ALIGN}[vo]"
         else:
-            vf = f"[0:v:0][0:s:{burn_sub}]overlay[vo]"
+            vf = f"[0:v:0][0:s:{burn_sub}]overlay[_ov];[_ov]setpts=PTS-STARTPTS[vo]"
         cmd += ["-filter_complex", vf,
                 "-map", "[vo]", "-map", f"0:a:{audio_idx}?"]
     else:
@@ -684,6 +696,8 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
             cmd += ["-vf", _SCALE]
         elif need_align:
             cmd += ["-vf", _ALIGN]
+        else:
+            cmd += ["-vf", "setpts=PTS-STARTPTS"]
 
     if use_copy:
         pass   # no video encoder flags
@@ -702,8 +716,15 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
                 "-x264opts", "ipratio=1.0:pbratio=1.0"]
     elif enc == "h264_v4l2m2m":
         # RPi V4L2 M2M hardware encoder: much faster than libx264.
-        # Bitrate-controlled (no CRF); shorter GOP keeps seek accuracy sharp.
-        cmd += ["-c:v", "h264_v4l2m2m", "-b:v", bv, "-g", "60"]
+        # GOP must match the segment duration exactly — one IDR per segment, none
+        # inside it.  The old hardcoded -g 60 caused an extra IDR at frame 60
+        # for 24-30fps content (every 2-2.5s), producing a mid-segment quality
+        # flash on top of the boundary flash.
+        # Tight bufsize (1s worth of bits) limits how many bits the encoder can
+        # bank and dump into the IDR frame, reducing the boundary quality spike.
+        fps = (info.get("video") or {}).get("fps") or 24.0
+        gop = max(1, round(fps * SEG_SECONDS))
+        cmd += ["-c:v", "h264_v4l2m2m", "-b:v", bv, "-maxrate", bv, "-bufsize", bv, "-g", str(gop)]
     else:
         cmd += ["-c:v", _VENC, "-profile:v", "high",
                 "-b:v", bv, "-maxrate", bv, "-bufsize", bufsize]
