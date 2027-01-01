@@ -323,11 +323,14 @@ def _transcode_one(video: dict) -> bool:
 
 def _loop() -> None:
     """Worker: processes files until _stop_event is set."""
-    # Tracks successfully processed paths this session so they are never
-    # re-queued even if state fails to persist or scanner hasn't caught up yet.
-    # Failed paths are intentionally excluded — they are retried from scratch
-    # after a 10-second back-off until they succeed or the session stops.
+    # session_processed: successfully converted this session — never re-queued
+    #   (guards against scanner/state race after os.remove).
+    # session_failed: failed at least once this session — deferred to the end
+    #   so other pending files are not blocked by one broken file.
+    #   Reset once all non-failed candidates are exhausted, so failed files
+    #   get a fresh retry round rather than being skipped forever.
     session_processed: set[str] = set()
+    session_failed:    set[str] = set()
 
     while not _stop_event.is_set():
         pending = [v for v in _get_pending() if v["path"] not in session_processed]
@@ -335,23 +338,30 @@ def _loop() -> None:
             _stop_event.wait(300)  # nothing to do; recheck in 5 min
             continue
 
-        video  = pending[0]
+        # Prefer files that haven't failed yet this session.
+        candidates = [v for v in pending if v["path"] not in session_failed]
+        if not candidates:
+            # All remaining files have failed this session — reset and retry all.
+            session_failed.clear()
+            candidates = pending
+
+        video  = candidates[0]
         source = video["path"]
         ok     = _transcode_one(video)
 
         state = _load_state()
         if ok:
-            # Mark processed only on success — prevents re-queue this session
-            # even if state fails to persist or scanner hasn't caught up yet.
+            # Mark done — prevents re-queue even if state/scanner hasn't caught up.
             session_processed.add(source)
+            session_failed.discard(source)
             completed = state.setdefault("completed", [])
             if source not in completed:
                 completed.append(source)
             state.get("errors", {}).pop(source, None)
         else:
-            # On failure: .part is already deleted by _transcode_one.
-            # Do NOT add to session_processed — let the file be retried
-            # from scratch on the next iteration.
+            # Defer this file — move on to other pending files first.
+            # .part is already deleted by _transcode_one.
+            session_failed.add(source)
             state.setdefault("errors", {})[source] = {
                 "reason":    "ffmpeg failed",
                 "failed_at": datetime.datetime.now().isoformat(),
@@ -359,7 +369,7 @@ def _loop() -> None:
         _save_state(state)
 
         if not ok:
-            _stop_event.wait(10)  # brief back-off before retrying
+            _stop_event.wait(10)  # brief back-off before next file
 
 
 # ── scheduler loop ────────────────────────────────────────────────────────────
