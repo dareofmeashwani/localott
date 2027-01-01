@@ -147,7 +147,8 @@ def _build_cmd(ff: str, source: str, part: Path, info: dict) -> list[str]:
         if s.get("type") == "text"
     ]
 
-    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error"]
+    cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error",
+           "-progress", "pipe:1", "-nostats"]
 
     # For non-copy paths decode faster by skipping loop filter (RPi / SW decode).
     if not copy_video:
@@ -218,19 +219,52 @@ def _transcode_one(video: dict) -> bool:
 
     with _lock:
         _current = {"video_id": video_id, "source": source,
-                    "output": str(output), "started": datetime.datetime.now().isoformat()}
+                    "output": str(output), "started": datetime.datetime.now().isoformat(),
+                    "percent": 0}
 
     print(f"[pretranscode] ▶ {Path(source).name}  →  {output.name}")
 
     cmd = _build_cmd(ff, source, part, info)
+    duration = info.get("duration") or 0.0
 
     # Acquire the shared HW encoder slot (blocking — pretranscode is background,
     # it waits rather than races with an active streaming encode).
     hw_acquired = (transcode._VENC == "h264_v4l2m2m")
     if hw_acquired:
         transcode._hw_enc_sem.acquire()
+
+    stderr_chunks: list[bytes] = []
+    returncode = -1
     try:
-        r = subprocess.run(cmd, capture_output=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        # Drain stderr in a background thread — if we block on stdout while
+        # stderr fills its OS pipe buffer (typically 64 KB), the process deadlocks.
+        def _drain_stderr() -> None:
+            for chunk in iter(lambda: proc.stderr.read(4096), b""):
+                stderr_chunks.append(chunk)
+
+        stderr_t = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_t.start()
+
+        # Read progress key=value lines from stdout.
+        # ffmpeg writes "out_time_us=N" every ~0.5 s; compare to total duration
+        # for a clean 0-99 % while running, 100 % on completion.
+        for raw in proc.stdout:
+            key, _, val = raw.decode("utf-8", "ignore").strip().partition("=")
+            if key == "out_time_us" and duration > 0:
+                try:
+                    pct = min(99, int(int(val) / (duration * 1_000_000) * 100))
+                    with _lock:
+                        if _current is not None:
+                            _current["percent"] = pct
+                except (ValueError, TypeError):
+                    pass
+
+        proc.stdout.close()
+        returncode = proc.wait()
+        stderr_t.join(timeout=5)
+
     except Exception as e:
         print(f"[pretranscode] subprocess error: {e}")
         if part.exists():
@@ -245,9 +279,10 @@ def _transcode_one(video: dict) -> bool:
     with _lock:
         _current = None
 
-    if r.returncode != 0 or not part.exists() or part.stat().st_size == 0:
-        err = r.stderr.decode("utf-8", "ignore") if r.stderr else ""
-        print(f"[pretranscode] ✗ ffmpeg failed for {Path(source).name} (exit {r.returncode})")
+    err = b"".join(stderr_chunks).decode("utf-8", "ignore") if stderr_chunks else ""
+
+    if returncode != 0 or not part.exists() or part.stat().st_size == 0:
+        print(f"[pretranscode] ✗ ffmpeg failed for {Path(source).name} (exit {returncode})")
         print(f"[pretranscode]   cmd: {' '.join(cmd)}")
         if err:
             print("[pretranscode]   stderr:")
