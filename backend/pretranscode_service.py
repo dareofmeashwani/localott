@@ -235,6 +235,7 @@ def _transcode_one(video: dict) -> bool:
 
     stderr_chunks: list[bytes] = []
     returncode = -1
+    proc: subprocess.Popen | None = None
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -267,6 +268,12 @@ def _transcode_one(video: dict) -> bool:
 
     except Exception as e:
         print(f"[pretranscode] subprocess error: {e}")
+        if proc is not None:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
         if part.exists():
             part.unlink()
         with _lock:
