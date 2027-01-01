@@ -88,14 +88,25 @@ def _save_state(state: dict) -> None:
 
 def _get_pending() -> list[dict]:
     """Return HLS-mode videos not yet processed, smallest first.
-    Completed files are skipped permanently; errored files are retried every run."""
+
+    Completed and direct-play files are skipped permanently; errored files
+    are retried every run.
+
+    When a file probes as mode='direct' (already browser-compatible) it is
+    written to the 'direct_play' list in state so future calls skip the
+    ffprobe entirely — no repeated probing for files that will never need
+    transcoding.
+    """
     state  = _load_state()
     done   = set(state.get("completed", []))
+    direct = set(state.get("direct_play", []))
 
-    pending = []
+    pending    = []
+    new_direct: list[str] = []
+
     for video in scanner.all_videos():
         src = video.get("path", "")
-        if not src or src in done:
+        if not src or src in done or src in direct:
             continue
         try:
             info = transcode.probe(video["id"])
@@ -103,6 +114,15 @@ def _get_pending() -> list[dict]:
             continue
         if info.get("mode") == "hls":
             pending.append(video)
+        else:
+            new_direct.append(src)
+
+    if new_direct:
+        direct_list = state.setdefault("direct_play", [])
+        for path in new_direct:
+            if path not in direct_list:
+                direct_list.append(path)
+        _save_state(state)
 
     pending.sort(key=lambda v: v.get("size", 0))
     return pending
@@ -261,10 +281,15 @@ def _transcode_one(video: dict) -> bool:
 
 def _loop() -> None:
     """Worker: processes files until _stop_event is set."""
-    session_failed: set[str] = set()
+    # Tracks every path processed this session (success OR failure) so it can
+    # never be re-queued in the same run — guards against the race where
+    # scanner.remove_video_by_path() hasn't propagated yet, or a background
+    # rescan re-adds the source before os.remove() fires, combined with a
+    # _save_state() disk failure that loses the completed entry.
+    session_processed: set[str] = set()
 
     while not _stop_event.is_set():
-        pending = [v for v in _get_pending() if v["path"] not in session_failed]
+        pending = [v for v in _get_pending() if v["path"] not in session_processed]
         if not pending:
             _stop_event.wait(300)  # nothing to do; recheck in 5 min
             continue
@@ -273,6 +298,10 @@ def _loop() -> None:
         source = video["path"]
         ok     = _transcode_one(video)
 
+        # Always mark processed — prevents re-queue this session regardless of
+        # whether state persists correctly to disk.
+        session_processed.add(source)
+
         state = _load_state()
         if ok:
             completed = state.setdefault("completed", [])
@@ -280,7 +309,6 @@ def _loop() -> None:
                 completed.append(source)
             state.get("errors", {}).pop(source, None)
         else:
-            session_failed.add(source)
             state.setdefault("errors", {})[source] = {
                 "reason":    "ffmpeg failed",
                 "failed_at": datetime.datetime.now().isoformat(),
@@ -382,8 +410,9 @@ def status() -> dict:
         "pending_count":    len(pending),
         "pending":          [{"id": v["id"], "title": v.get("title"), "size_mb": v.get("size_mb")}
                              for v in pending[:20]],
-        "completed_count":  len(state.get("completed", [])),
-        "error_count":      len(state.get("errors", {})),
+        "completed_count":   len(state.get("completed", [])),
+        "direct_play_count": len(state.get("direct_play", [])),
+        "error_count":       len(state.get("errors", {})),
         "errors":           {
             path: (entry if isinstance(entry, dict) else {"reason": entry})
             for path, entry in state.get("errors", {}).items()
