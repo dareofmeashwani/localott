@@ -60,6 +60,10 @@ _sched_thread: threading.Thread | None = None  # scheduler
 # Set while a transcode is running; read by status().
 _current: dict | None = None
 
+# Pending list cached by the worker loop — updated each iteration so that
+# status() never has to call _get_pending() (which runs ffprobe per file).
+_pending_snapshot: list[dict] = []
+
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -144,7 +148,7 @@ def _build_cmd(ff: str, source: str, part: Path, info: dict) -> list[str]:
 
     text_sub_indices = [
         s["index"] for s in info.get("subtitles", [])
-        if s.get("type") == "text"
+        if s.get("type") == "text" and not s.get("external")
     ]
 
     cmd = [ff, "-nostdin", "-hide_banner", "-loglevel", "error",
@@ -303,8 +307,7 @@ def _transcode_one(video: dict) -> bool:
     new_id = scanner.file_to_id(str(output))
 
     scanner.remove_video_by_path(source)
-    if str(output) != source:
-        scanner.add_video_file(str(output), base_path)
+    scanner.add_video_file(str(output), base_path)
 
     _migrate_ids(video_id, new_id)
     transcode.clear_probe_cache_entry(video_id)
@@ -323,6 +326,7 @@ def _transcode_one(video: dict) -> bool:
 
 def _loop() -> None:
     """Worker: processes files until _stop_event is set."""
+    global _pending_snapshot
     # session_processed: successfully converted this session — never re-queued
     #   (guards against scanner/state race after os.remove).
     # session_failed: failed at least once this session — deferred to the end
@@ -333,7 +337,13 @@ def _loop() -> None:
     session_failed:    set[str] = set()
 
     while not _stop_event.is_set():
-        pending = [v for v in _get_pending() if v["path"] not in session_processed]
+        all_pending = _get_pending()
+        pending = [v for v in all_pending if v["path"] not in session_processed]
+
+        # Keep snapshot fresh so status() always has a current picture.
+        with _lock:
+            _pending_snapshot = list(pending)
+
         if not pending:
             _stop_event.wait(300)  # nothing to do; recheck in 5 min
             continue
@@ -450,11 +460,11 @@ def shutdown() -> None:
 
 
 def status() -> dict:
-    state   = _load_state()
-    pending = _get_pending()
+    state = _load_state()
     with _lock:
         cur     = dict(_current) if _current else None
         running = bool(_thread and _thread.is_alive())
+        pending = list(_pending_snapshot)
     return {
         "running":          running,
         "manual":           _force_event.is_set(),
