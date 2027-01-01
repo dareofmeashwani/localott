@@ -323,11 +323,10 @@ def _transcode_one(video: dict) -> bool:
 
 def _loop() -> None:
     """Worker: processes files until _stop_event is set."""
-    # Tracks every path processed this session (success OR failure) so it can
-    # never be re-queued in the same run — guards against the race where
-    # scanner.remove_video_by_path() hasn't propagated yet, or a background
-    # rescan re-adds the source before os.remove() fires, combined with a
-    # _save_state() disk failure that loses the completed entry.
+    # Tracks successfully processed paths this session so they are never
+    # re-queued even if state fails to persist or scanner hasn't caught up yet.
+    # Failed paths are intentionally excluded — they are retried from scratch
+    # after a 10-second back-off until they succeed or the session stops.
     session_processed: set[str] = set()
 
     while not _stop_event.is_set():
@@ -340,17 +339,19 @@ def _loop() -> None:
         source = video["path"]
         ok     = _transcode_one(video)
 
-        # Always mark processed — prevents re-queue this session regardless of
-        # whether state persists correctly to disk.
-        session_processed.add(source)
-
         state = _load_state()
         if ok:
+            # Mark processed only on success — prevents re-queue this session
+            # even if state fails to persist or scanner hasn't caught up yet.
+            session_processed.add(source)
             completed = state.setdefault("completed", [])
             if source not in completed:
                 completed.append(source)
             state.get("errors", {}).pop(source, None)
         else:
+            # On failure: .part is already deleted by _transcode_one.
+            # Do NOT add to session_processed — let the file be retried
+            # from scratch on the next iteration.
             state.setdefault("errors", {})[source] = {
                 "reason":    "ffmpeg failed",
                 "failed_at": datetime.datetime.now().isoformat(),
@@ -358,7 +359,7 @@ def _loop() -> None:
         _save_state(state)
 
         if not ok:
-            _stop_event.wait(10)  # brief back-off before next candidate
+            _stop_event.wait(10)  # brief back-off before retrying
 
 
 # ── scheduler loop ────────────────────────────────────────────────────────────
