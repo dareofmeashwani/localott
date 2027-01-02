@@ -2,8 +2,8 @@
 Scheduled background transcoder.
 
 Worker thread runs continuously when active. A separate scheduler thread
-starts the worker at WINDOW_START_H:WINDOW_START_M (7:30 AM) if not already running, and stops
-it at WINDOW_END_H:WINDOW_END_M (12:30 PM) regardless.
+starts the worker at WINDOW_START_H:WINDOW_START_M (12:30 AM) if not already running, and stops
+it at WINDOW_END_H:WINDOW_END_M (7:20 AM) regardless.
 
 Manual control:
   start() — start immediately at any time; ignored if already running
@@ -39,8 +39,8 @@ import transcode
 import user_playlists
 
 # ── schedule (24-hour clock, local time) ──────────────────────────────────────
-WINDOW_START_H, WINDOW_START_M = 7, 30   # 7:30 AM — scheduler auto-starts worker
-WINDOW_END_H,   WINDOW_END_M   = 12, 30  # 12:30 PM — scheduler always stops worker
+WINDOW_START_H, WINDOW_START_M = 0, 30   # 12:30 AM — scheduler auto-starts worker
+WINDOW_END_H,   WINDOW_END_M   = 7, 20   #  7:20 AM — scheduler always stops worker
 
 # ── state ─────────────────────────────────────────────────────────────────────
 _STATE_FILE = paths.data_root() / "data" / "pretranscode_state.json"
