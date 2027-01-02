@@ -21,16 +21,21 @@ export default function Navbar({ onSettings, onProfiles }) {
   const [dlUrl, setDlUrl]               = useState('')
   const [dlSubmitting, setDlSubmitting] = useState(false)
   const [dlError, setDlError]           = useState('')
+  const [dlSavePath, setDlSavePath]     = useState('')
   // YouTube dialog
   const [ytDialogOpen, setYtDialogOpen] = useState(false)
   const [ytUrl, setYtUrl]               = useState('')
   const [ytSubmitting, setYtSubmitting] = useState(false)
   const [ytError, setYtError]           = useState('')
+  const [ytSavePath, setYtSavePath]     = useState('')
   // Torrent dialog
   const [trDialogOpen, setTrDialogOpen] = useState(false)
   const [trUrl, setTrUrl]               = useState('')
   const [trSubmitting, setTrSubmitting] = useState(false)
   const [trError, setTrError]           = useState('')
+  const [trSavePath, setTrSavePath]     = useState('')
+  // Shared folder list for all download dialogs
+  const [dlFolders, setDlFolders]       = useState([])
   // Upload dialog
   const [upDialogOpen, setUpDialogOpen] = useState(false)
   const [upFiles, setUpFiles]           = useState([])
@@ -40,6 +45,10 @@ export default function Navbar({ onSettings, onProfiles }) {
   const [upFolders, setUpFolders]       = useState([])
   const upInputRef = useRef(null)
   const dlMenuRef = useRef(null)
+
+  const loadDlFolders = useCallback(() => {
+    api.listUploadFolders().then(r => setDlFolders(r.folders || [])).catch(() => {})
+  }, [])
 
   const navigate  = useNavigate()
   const location  = useLocation()
@@ -103,40 +112,40 @@ export default function Navbar({ onSettings, onProfiles }) {
   const handleDownload = useCallback(async () => {
     if (!dlUrl.trim()) { setDlError('Please enter a URL'); return }
     setDlSubmitting(true); setDlError('')
-    setDlDialogOpen(false); setDlUrl('')
+    setDlDialogOpen(false); setDlUrl(''); setDlSavePath('')
     try {
-      await api.addDownload(dlUrl.trim())
+      await api.addDownload(dlUrl.trim(), dlSavePath)
       navigate('/downloads')
     } catch (e) {
       setDlUrl(dlUrl); setDlDialogOpen(true)
       setDlError(e.message || 'Failed to start download')
     } finally { setDlSubmitting(false) }
-  }, [dlUrl, navigate])
+  }, [dlUrl, dlSavePath, navigate])
 
   const handleYouTubeDownload = useCallback(async () => {
     if (!ytUrl.trim()) { setYtError('Please enter a YouTube URL'); return }
     setYtSubmitting(true); setYtError('')
-    setYtDialogOpen(false); setYtUrl('')
+    setYtDialogOpen(false); setYtUrl(''); setYtSavePath('')
     try {
-      await api.addYouTubeDownload(ytUrl.trim())
+      await api.addYouTubeDownload(ytUrl.trim(), ytSavePath)
       navigate('/downloads')
     } catch (e) {
       setYtUrl(ytUrl); setYtDialogOpen(true)
       setYtError(e.message || 'Failed to start download')
     } finally { setYtSubmitting(false) }
-  }, [ytUrl, navigate])
+  }, [ytUrl, ytSavePath, navigate])
 
   const handleTorrentDownload = useCallback(async () => {
     if (!trUrl.trim()) { setTrError('Please enter a magnet link or .torrent file path'); return }
     setTrSubmitting(true); setTrError('')
     try {
-      await api.addTorrentDownload(trUrl.trim())
-      setTrDialogOpen(false); setTrUrl(''); setTrError('')
+      await api.addTorrentDownload(trUrl.trim(), trSavePath)
+      setTrDialogOpen(false); setTrUrl(''); setTrSavePath(''); setTrError('')
       navigate('/downloads')
     } catch (e) {
       setTrError(e.message || 'Failed to start download')
     } finally { setTrSubmitting(false) }
-  }, [trUrl, navigate])
+  }, [trUrl, trSavePath, navigate])
 
   const handleUpload = useCallback(async () => {
     if (!upFiles.length) { setUpError('Please select at least one video'); return }
@@ -214,13 +223,13 @@ export default function Navbar({ onSettings, onProfiles }) {
                 <button className={styles.dlMenuItem} style={{'--i':0}} onClick={() => { setDlMenuOpen(false); navigate('/downloads') }}>
                   <QueueIcon /> Status
                 </button>
-                <button className={styles.dlMenuItem} style={{'--i':1}} onClick={() => { setDlMenuOpen(false); setYtDialogOpen(true) }}>
+                <button className={styles.dlMenuItem} style={{'--i':1}} onClick={() => { setDlMenuOpen(false); setYtDialogOpen(true); loadDlFolders() }}>
                   <YouTubeIcon /> YouTube
                 </button>
-                <button className={styles.dlMenuItem} style={{'--i':2}} onClick={() => { setDlMenuOpen(false); setTrDialogOpen(true) }}>
+                <button className={styles.dlMenuItem} style={{'--i':2}} onClick={() => { setDlMenuOpen(false); setTrDialogOpen(true); loadDlFolders() }}>
                   <TorrentIcon /> Torrent
                 </button>
-                <button className={styles.dlMenuItem} style={{'--i':3}} onClick={() => { setDlMenuOpen(false); setDlDialogOpen(true) }}>
+                <button className={styles.dlMenuItem} style={{'--i':3}} onClick={() => { setDlMenuOpen(false); setDlDialogOpen(true); loadDlFolders() }}>
                   <LinkIcon /> Direct link
                 </button>
                 <button className={styles.dlMenuItem} style={{'--i':4}} onClick={() => {
@@ -304,7 +313,7 @@ export default function Navbar({ onSettings, onProfiles }) {
             <div className={styles.dlDialogHead}>
               <YouTubeIcon size={18} />
               <span>YouTube download</span>
-              <button className={styles.dlPanelClose} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtError('') }}><CloseIcon /></button>
+              <button className={styles.dlPanelClose} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtSavePath(''); setYtError('') }}><CloseIcon /></button>
             </div>
             <div className={styles.dlDialogBody}>
               <label className={styles.dlLabel}>YouTube URL(s)</label>
@@ -317,6 +326,13 @@ export default function Navbar({ onSettings, onProfiles }) {
                 rows={4}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleYouTubeDownload() }}
               />
+              <div className={styles.upFolderRow}>
+                <label className={styles.dlLabel}>Save to</label>
+                <select className={styles.upFolderSelect} value={ytSavePath} onChange={e => setYtSavePath(e.target.value)}>
+                  <option value="">/ (root downloads folder)</option>
+                  {dlFolders.map(f => <option key={f} value={f}>{f.replace(/\\/g, '/')}</option>)}
+                </select>
+              </div>
               {ytError && <p className={styles.dlErrMsg}>{ytError}</p>}
               <p className={styles.dlHint}>
                 Paste one or more video or playlist URLs — separate them with new lines, commas, or semicolons.
@@ -325,7 +341,7 @@ export default function Navbar({ onSettings, onProfiles }) {
               </p>
             </div>
             <div className={styles.dlDialogFoot}>
-              <button className={styles.dlCancelBtn} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtError('') }}>Cancel</button>
+              <button className={styles.dlCancelBtn} onClick={() => { setYtDialogOpen(false); setYtUrl(''); setYtSavePath(''); setYtError('') }}>Cancel</button>
               <button className={styles.dlStartBtn} onClick={handleYouTubeDownload} disabled={ytSubmitting || !ytUrl.trim()}>
                 {ytSubmitting ? 'Adding…' : 'Download'}
               </button>
@@ -336,12 +352,12 @@ export default function Navbar({ onSettings, onProfiles }) {
 
       {/* ── Torrent dialog ────────────────────────────────────────────── */}
       {trDialogOpen && (
-        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && (setTrDialogOpen(false), setTrUrl(''), setTrError(''))}>
+        <div className={styles.dlOverlay} onClick={e => e.target === e.currentTarget && (setTrDialogOpen(false), setTrUrl(''), setTrSavePath(''), setTrError(''))}>
           <div className={styles.dlDialog}>
             <div className={styles.dlDialogHead}>
               <TorrentIcon size={18} />
               <span>Add Torrent</span>
-              <button className={styles.dlPanelClose} onClick={() => { setTrDialogOpen(false); setTrUrl(''); setTrError('') }}><CloseIcon /></button>
+              <button className={styles.dlPanelClose} onClick={() => { setTrDialogOpen(false); setTrUrl(''); setTrSavePath(''); setTrError('') }}><CloseIcon /></button>
             </div>
             <div className={styles.dlDialogBody}>
               <label className={styles.dlLabel}>Magnet link or .torrent file path</label>
@@ -353,14 +369,21 @@ export default function Navbar({ onSettings, onProfiles }) {
                 autoFocus
                 rows={3}
               />
+              <div className={styles.upFolderRow}>
+                <label className={styles.dlLabel}>Save to</label>
+                <select className={styles.upFolderSelect} value={trSavePath} onChange={e => setTrSavePath(e.target.value)}>
+                  <option value="">/ (root downloads folder)</option>
+                  {dlFolders.map(f => <option key={f} value={f}>{f.replace(/\\/g, '/')}</option>)}
+                </select>
+              </div>
               {trError && <p className={styles.dlErrMsg}>{trError}</p>}
               <p className={styles.dlHint}>
                 Paste a magnet URI or enter a local <code>.torrent</code> file path.
-                Files are saved to <code>backend/downloads/torrents/</code>. Requires <code>aria2c</code> (brew install aria2).
+                Files are saved to <code>backend/downloads/torrents/</code> by default. Requires <code>aria2c</code> (brew install aria2).
               </p>
             </div>
             <div className={styles.dlDialogFoot}>
-              <button className={styles.dlCancelBtn} onClick={() => { setTrDialogOpen(false); setTrUrl(''); setTrError('') }}>Cancel</button>
+              <button className={styles.dlCancelBtn} onClick={() => { setTrDialogOpen(false); setTrUrl(''); setTrSavePath(''); setTrError('') }}>Cancel</button>
               <button className={styles.dlStartBtn} onClick={handleTorrentDownload} disabled={trSubmitting || !trUrl.trim()}>
                 {trSubmitting ? 'Adding…' : 'Download'}
               </button>
@@ -376,7 +399,7 @@ export default function Navbar({ onSettings, onProfiles }) {
             <div className={styles.dlDialogHead}>
               <LinkIcon size={18} />
               <span>Direct link download</span>
-              <button className={styles.dlPanelClose} onClick={() => setDlDialogOpen(false)}><CloseIcon /></button>
+              <button className={styles.dlPanelClose} onClick={() => { setDlDialogOpen(false); setDlSavePath('') }}><CloseIcon /></button>
             </div>
             <div className={styles.dlDialogBody}>
               <label className={styles.dlLabel}>Video URL(s)</label>
@@ -389,6 +412,13 @@ export default function Navbar({ onSettings, onProfiles }) {
                 rows={4}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleDownload() }}
               />
+              <div className={styles.upFolderRow}>
+                <label className={styles.dlLabel}>Save to</label>
+                <select className={styles.upFolderSelect} value={dlSavePath} onChange={e => setDlSavePath(e.target.value)}>
+                  <option value="">/ (root downloads folder)</option>
+                  {dlFolders.map(f => <option key={f} value={f}>{f.replace(/\\/g, '/')}</option>)}
+                </select>
+              </div>
               {dlError && <p className={styles.dlErrMsg}>{dlError}</p>}
               <p className={styles.dlHint}>
                 Supports HTTP, HTTPS, FTP, and Metalink (<code>.metalink</code> / <code>.meta4</code> file paths).
@@ -397,7 +427,7 @@ export default function Navbar({ onSettings, onProfiles }) {
               </p>
             </div>
             <div className={styles.dlDialogFoot}>
-              <button className={styles.dlCancelBtn} onClick={() => { setDlDialogOpen(false); setDlUrl(''); setDlError('') }}>Cancel</button>
+              <button className={styles.dlCancelBtn} onClick={() => { setDlDialogOpen(false); setDlUrl(''); setDlSavePath(''); setDlError('') }}>Cancel</button>
               <button className={styles.dlStartBtn} onClick={handleDownload} disabled={dlSubmitting || !dlUrl.trim()}>
                 {dlSubmitting ? 'Adding…' : 'Download'}
               </button>

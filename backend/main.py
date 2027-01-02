@@ -1105,6 +1105,7 @@ def remove_from_watchlist(video_id: str, vk_profile: str | None = Cookie(default
 
 class DownloadBody(BaseModel):
     url: str
+    save_path: str = ""
 
 
 def _split_links(raw: str) -> list[str]:
@@ -1132,9 +1133,9 @@ def add_download(body: DownloadBody):
         # Plain non-URL paths fall back to the direct downloader.
         if (low.startswith(("http://", "https://", "ftp://"))
                 or low.endswith((".metalink", ".meta4"))):
-            items.append(torrent_downloader.add(u))
+            items.append(torrent_downloader.add(u, body.save_path))
         else:
-            items.append(downloader.add(u))
+            items.append(downloader.add(u, body.save_path))
 
     dl_dir = str(downloader.downloads_dir())
     current_paths = storage.get_paths() or config.VIDEO_PATHS
@@ -1162,7 +1163,7 @@ def add_youtube_download(body: DownloadBody):
         raise HTTPException(400, "No valid YouTube links found")
 
     # Each link may be a single video or a playlist — the worker auto-detects.
-    items = [yt_downloader.add(u) for u in valid]
+    items = [yt_downloader.add(u, body.save_path) for u in valid]
 
     # Ensure downloads folder is in library paths (once)
     dl_dir = str(downloader.downloads_dir())
@@ -1177,6 +1178,7 @@ def add_youtube_download(body: DownloadBody):
 
 class TorrentBody(BaseModel):
     url: str
+    save_path: str = ""
 
 
 @app.post("/api/downloads/torrent")
@@ -1190,7 +1192,7 @@ def add_torrent_download(body: TorrentBody):
             or low.startswith(("http://", "https://", "ftp://"))
             or low.endswith((".metalink", ".meta4"))):
         raise HTTPException(400, "Must be a magnet URI, .torrent path, HTTP/FTP URL, or .metalink path")
-    item = torrent_downloader.add(url)
+    item = torrent_downloader.add(url, body.save_path)
     return item
 
 

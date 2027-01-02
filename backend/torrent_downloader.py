@@ -125,7 +125,7 @@ _load()
 
 # ── public API ────────────────────────────────────────────────────────────────
 
-def add(url: str) -> dict:
+def add(url: str, save_path: str = "") -> dict:
     """Queue any aria2c-supported URL: magnet, .torrent, http(s), ftp, metalink."""
     kind = _classify_url(url)
     is_torrent = (kind == "torrent")
@@ -135,6 +135,7 @@ def add(url: str) -> dict:
         "url":              url,
         "title":            _extract_title(url),
         "type":             kind,
+        "save_path":        save_path,
         "status":           "queued",
         "progress":         0,
         "size_total":       0,
@@ -318,9 +319,21 @@ def _ensure_aria2c() -> bool:
 
 def _submit_item(item: dict) -> None:
     """Add a queued item to aria2c and record its GID."""
-    url  = item["url"]
-    kind = item.get("type", "torrent")
-    dest = str(_downloads_dir() if kind == "torrent" else _http_downloads_dir())
+    url      = item["url"]
+    kind     = item.get("type", "torrent")
+    save_path = (item.get("save_path") or "").strip()
+
+    if save_path:
+        base = storage.download_dir()
+        candidate = (base / save_path).resolve()
+        if str(candidate).startswith(str(base.resolve())):
+            candidate.mkdir(parents=True, exist_ok=True)
+            dest = str(candidate)
+        else:
+            dest = str(_downloads_dir() if kind == "torrent" else _http_downloads_dir())
+    else:
+        dest = str(_downloads_dir() if kind == "torrent" else _http_downloads_dir())
+
     opts: dict = {"dir": dest}
     if kind == "torrent":
         opts["seed-time"] = "0"

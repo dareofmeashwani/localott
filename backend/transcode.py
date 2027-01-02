@@ -643,77 +643,77 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
         # visually free here.
         cmd += ["-skip_loop_filter", "all"]
 
-    # -fflags +fastseek: allow the demuxer to skip deep index rebuilding on
-    # seek (safe here because -ss before -i already does container-level seek).
-    # -ss before -i = fast 0-based input seek; -t 6 captures exactly one segment.
-    # -output_ts_offset shifts muxed timestamps so hls.js sees one continuous
-    # timeline instead of each segment restarting at 0 (which causes stalls).
-    #
-    # h264_v4l2m2m (RPi hardware encoder) requires dimensions that are multiples
-    # of 16. Many MKV rips have heights like 1076, 818, 1038, etc. which are not
-    # 16-aligned and cause the hardware encoder to fail. We use a scale filter to
-    # crop down to the nearest 16-aligned size (visually imperceptible change).
     need_align = (enc == "h264_v4l2m2m") and not use_copy
-    # setpts=PTS-STARTPTS resets timestamps to 0 from the first decoded frame.
-    # Without it, if ffmpeg's accurate_seek sets start_time to the keyframe PTS
-    # (not the first output frame's PTS), the output timestamps are shifted by
-    # the keyframe-to-segstart distance, causing the last frames of segment N to
-    # overlap with the first frames of segment N+1 — manifesting as "end of
-    # every segment repeating".
-    _ALIGN = "scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p,setpts=PTS-STARTPTS"
-    # -16 makes width a multiple of 16 (required by h264_v4l2m2m) while
-    # preserving aspect ratio. fast_bilinear is the cheapest swscale kernel —
-    # on the Pi's NEON units it is markedly faster than the default bicubic, and
-    # the slight quality loss is invisible once the frame is being shrunk anyway.
-    _SCALE = f"scale=-16:{target_height}:flags=fast_bilinear,format=yuv420p,setpts=PTS-STARTPTS" if do_scale else None
 
-    # -accurate_seek: explicitly force ffmpeg to decode-and-discard frames
-    # between the nearest keyframe and segstart.  It is the default when
-    # transcoding, but some ffmpeg builds on DietPi/RPi have it unreliable
-    # for certain container+codec combinations, causing the keyframe-to-
-    # segstart frames to leak into the output and appear as "end of previous
-    # segment repeating at start of next segment".
-    #
-    # seg_t: trim every NON-final segment by half a frame. A full SEG_SECONDS
-    # window is closed on both ends, so the frame whose PTS lands exactly on the
-    # boundary (n+1)*SEG_SECONDS is emitted twice — as the last (encoder-flushed)
-    # frame of segment n AND as the first (seek-point) frame of segment n+1 — so
-    # it plays twice: the one-frame repeat seen as an overlapping flicker at
-    # every boundary on on-demand-transcoded videos. Cutting half a frame early
-    # hands that boundary frame solely to the next segment. It is imperceptible
-    # and leaves no gap — the next segment resumes exactly one frame interval
-    # later, which is normal cadence. The final segment is left untrimmed (no
-    # successor to collide with, and we keep its last frame).
-    fps      = (info.get("video") or {}).get("fps") or 24.0
+    segend   = segstart + SEG_SECONDS
     duration = info.get("duration") or 0.0
-    is_final = duration > 0 and (segstart + SEG_SECONDS) >= duration
-    seg_t    = SEG_SECONDS if is_final else SEG_SECONDS - 0.5 / fps
-    cmd += ["-accurate_seek", "-ss", str(segstart), "-i", path, "-t", f"{seg_t:.6f}"]
+    is_final = duration > 0 and segend >= duration
+
+    # ── seeking & segment boundaries ──────────────────────────────────────────
+    # The overlap/flicker at segment boundaries on on-demand-transcoded videos
+    # has two independent causes, both fixed here by cutting on the SOURCE
+    # timeline instead of trusting ffmpeg's seek / duration cutoffs:
+    #
+    #   1. Leaked head frames. `-ss` before `-i` is a fast container seek to the
+    #      keyframe at/just before segstart; -accurate_seek is meant to then
+    #      decode-and-discard up to segstart. On several DietPi/RPi ffmpeg builds
+    #      that discard is unreliable, so frames from BEFORE segstart leak in as
+    #      the first frames of the segment — the tail of the previous segment
+    #      replayed at the head of this one.
+    #   2. Duplicated boundary frame. A closed [segstart, segstart+SEG] window
+    #      emits the frame whose PTS lands on (n+1)*SEG as the last frame of
+    #      segment n AND the first frame of segment n+1.
+    #
+    # Fix: -copyts keeps TRUE source timestamps all the way into the filtergraph,
+    # then `select` keeps only this segment's content window — gte(t,segstart)
+    # discards leaked head frames, lt(t,segend) discards the shared boundary
+    # frame (handed to the next segment only). Exact regardless of accurate_seek
+    # reliability. setpts/asetpts then rebase the kept frames to 0 and
+    # -output_ts_offset shifts them to segstart so the muxed timeline stays
+    # continuous. (Assumes source start_time ≈ 0, true for MP4/MKV libraries.)
+    if is_final:
+        _sel = f"select=gte(t\\,{segstart:.6f})"          # keep the final frame
+    else:
+        _sel = f"select=gte(t\\,{segstart:.6f})*lt(t\\,{segend:.6f})"
+
+    _post  = "setpts=PTS-STARTPTS"
+    _ALIGN = f"{_sel},scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p,{_post}"
+    _SCALE = (f"{_sel},scale=-16:{target_height}:flags=fast_bilinear,format=yuv420p,{_post}"
+              if do_scale else None)
 
     if use_copy:
-        # Remux: copy video bitstream directly, no decode/encode — 10-50× faster.
-        # burn_sub is excluded from use_copy above so subtitle overlay always
-        # goes through the full encode path.
-        cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?",
-                "-c:v", "copy"]
-    elif burn_sub is not None:
-        if do_scale:
-            # Scale first, then burn subtitle on top.
-            vf = f"[0:v:0]{_SCALE}[sv];[sv][0:s:{burn_sub}]overlay[vo]"
-        elif need_align:
-            vf = f"[0:v:0][0:s:{burn_sub}]overlay[_ov];[_ov]{_ALIGN}[vo]"
-        else:
-            vf = f"[0:v:0][0:s:{burn_sub}]overlay[_ov];[_ov]setpts=PTS-STARTPTS[vo]"
-        cmd += ["-filter_complex", vf,
-                "-map", "[vo]", "-map", f"0:a:{audio_idx}?"]
+        # Stream copy can only cut on packet/GOP boundaries — a per-frame content
+        # window is impossible, so fall back to the plain input seek + duration.
+        cmd += ["-accurate_seek", "-ss", f"{segstart:.6f}", "-i", path,
+                "-t", f"{SEG_SECONDS:.6f}"]
+        cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?", "-c:v", "copy"]
     else:
-        cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?"]
-        if do_scale:
-            cmd += ["-vf", _SCALE]
-        elif need_align:
-            cmd += ["-vf", _ALIGN]
+        # -copyts: preserve source timestamps so the `select` can cut on true
+        # content time. With -copyts, -to is absolute; it bounds the AUDIO (video
+        # is bounded by the select). On the final segment -to sits at/after EOF
+        # and simply reads to the end.
+        cmd += ["-copyts", "-accurate_seek", "-ss", f"{segstart:.6f}", "-i", path,
+                "-to", f"{segend:.6f}"]
+        if burn_sub is not None:
+            if do_scale:
+                vf = (f"[0:v:0]{_sel},scale=-16:{target_height}:flags=fast_bilinear,"
+                      f"format=yuv420p[sv];[sv][0:s:{burn_sub}]overlay[_ov];"
+                      f"[_ov]{_post}[vo]")
+            elif need_align:
+                vf = (f"[0:v:0]{_sel}[vsel];[vsel][0:s:{burn_sub}]overlay[_ov];"
+                      f"[_ov]scale=trunc(iw/16)*16:trunc(ih/16)*16,format=yuv420p,{_post}[vo]")
+            else:
+                vf = (f"[0:v:0]{_sel}[vsel];[vsel][0:s:{burn_sub}]overlay[_ov];"
+                      f"[_ov]{_post}[vo]")
+            cmd += ["-filter_complex", vf, "-map", "[vo]", "-map", f"0:a:{audio_idx}?"]
         else:
-            cmd += ["-vf", "setpts=PTS-STARTPTS"]
+            cmd += ["-map", "0:v:0", "-map", f"0:a:{audio_idx}?"]
+            if do_scale:
+                cmd += ["-vf", _SCALE]
+            elif need_align:
+                cmd += ["-vf", _ALIGN]
+            else:
+                cmd += ["-vf", f"{_sel},{_post}"]
 
     if use_copy:
         pass   # no video encoder flags
@@ -747,7 +747,7 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
 
     cmd += ([] if use_copy else ["-pix_fmt", "yuv420p"]) + [
             "-c:a", "aac", "-ac", "2", "-b:a", "128k",
-            "-af", "aresample=async=1",
+            "-af", "aresample=async=1,asetpts=PTS-STARTPTS",
             "-output_ts_offset", str(segstart),
             "-muxdelay", "0", "-muxpreload", "0",
             "-f", "mpegts", str(tmp)]

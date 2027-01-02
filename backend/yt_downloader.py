@@ -36,6 +36,17 @@ def _downloads_dir() -> Path:
     d.mkdir(parents=True, exist_ok=True)
     return d
 
+
+def _resolve_dest(save_path: str) -> Path:
+    """Resolve save_path (relative subfolder) under the downloads root."""
+    base = _downloads_dir()
+    if save_path:
+        candidate = (base / save_path).resolve()
+        if str(candidate).startswith(str(base.resolve())):
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+    return base
+
 _queue: list[dict] = []
 _lock  = threading.Lock()
 _worker: threading.Thread | None = None
@@ -85,13 +96,14 @@ _load()
 
 # ── public API ────────────────────────────────────────────────────────────────
 
-def add(url: str) -> dict:
+def add(url: str, save_path: str = "") -> dict:
     item: dict = {
         "id":           "yt_" + str(uuid.uuid4())[:8],
         "source":       "youtube",
         "url":          url,
         "title":        url,
         "type":         "video",
+        "save_path":    save_path,
         "status":       "queued",
         "progress":     0,
         "speed_bps":    0,
@@ -233,7 +245,7 @@ def _download(item: dict):
     if item.get("cancelled"):
         return
 
-    base_dir = _downloads_dir()
+    base_dir = _resolve_dest(item.get("save_path", ""))
 
     already_known = bool(item.get("type") and item.get("items"))
 

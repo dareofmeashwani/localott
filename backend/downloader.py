@@ -95,13 +95,26 @@ def downloads_dir() -> Path:
     return d
 
 
-def add(url: str) -> dict:
+def _resolve_dest(save_path: str) -> Path:
+    """Resolve save_path (relative subfolder) under the downloads root.
+    Falls back to the root if save_path is empty or escapes the root."""
+    base = downloads_dir()
+    if save_path:
+        candidate = (base / save_path).resolve()
+        if str(candidate).startswith(str(base.resolve())):
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+    return base
+
+
+def add(url: str, save_path: str = "") -> dict:
     raw_name = url.split("?")[0].rstrip("/").split("/")[-1] or "video"
     item: dict = {
         "id":           str(uuid.uuid4())[:8],
         "source":       "direct",
         "url":          url,
         "filename":     raw_name,
+        "save_path":    save_path,
         "status":       "queued",
         "progress":     0,
         "size_total":   0,
@@ -195,7 +208,7 @@ def _next_queued() -> dict | None:
 
 def _download(item: dict):
     item["status"] = "downloading"
-    dest_dir  = downloads_dir()
+    dest_dir = _resolve_dest(item.get("save_path", ""))
 
     safe_name = "".join(c for c in item["filename"] if c.isalnum() or c in "._- ").strip() or "video"
     dest = dest_dir / safe_name
