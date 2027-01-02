@@ -64,6 +64,10 @@ _current: dict | None = None
 # status() never has to call _get_pending() (which runs ffprobe per file).
 _pending_snapshot: list[dict] = []
 
+# State snapshot kept in sync by _save_state() — status() reads this instead
+# of hitting disk every call.
+_state_snapshot: dict = {"completed": [], "direct_play": [], "errors": {}}
+
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -80,6 +84,7 @@ def _load_state() -> dict:
 
 
 def _save_state(state: dict) -> None:
+    global _state_snapshot
     import json
     try:
         _STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -88,6 +93,12 @@ def _save_state(state: dict) -> None:
         tmp.replace(_STATE_FILE)
     except Exception as e:
         print(f"[pretranscode] state save failed: {e}")
+    with _lock:
+        _state_snapshot = {
+            "completed":   list(state.get("completed", [])),
+            "direct_play": list(state.get("direct_play", [])),
+            "errors":      dict(state.get("errors", {})),
+        }
 
 
 def _get_pending() -> list[dict]:
@@ -446,8 +457,16 @@ def stop() -> None:
 
 def startup() -> None:
     """Call once from app lifespan — starts the scheduler thread."""
-    global _sched_thread
+    global _sched_thread, _state_snapshot
     _sched_stop.clear()
+    # Warm the state snapshot from disk so status() is always O(1) from the start.
+    initial = _load_state()
+    with _lock:
+        _state_snapshot = {
+            "completed":   list(initial.get("completed", [])),
+            "direct_play": list(initial.get("direct_play", [])),
+            "errors":      dict(initial.get("errors", {})),
+        }
     _sched_thread = threading.Thread(target=_scheduler_loop, daemon=True,
                                      name="pretranscode-sched")
     _sched_thread.start()
@@ -462,11 +481,11 @@ def shutdown() -> None:
 
 
 def status() -> dict:
-    state = _load_state()
     with _lock:
         cur     = dict(_current) if _current else None
         running = bool(_thread and _thread.is_alive())
         pending = list(_pending_snapshot)
+        state   = dict(_state_snapshot)
     return {
         "running":          running,
         "manual":           _force_event.is_set(),

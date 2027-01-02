@@ -40,23 +40,29 @@ def _active_paths() -> list[str]:
 
 
 # ── short-TTL in-memory caches ────────────────────────────────────────────────
-_BROWSE_TTL    = 10.0  # seconds
-_PLAYLIST_TTL  = 10.0
-_VIDEOS_TTL    = 10.0
-_FEATURED_TTL  = 30.0
+_BROWSE_TTL      = 10.0  # seconds
+_PLAYLIST_TTL    = 10.0
+_VIDEOS_TTL      = 10.0
+_FEATURED_TTL    = 30.0
+_CATEGORIES_TTL  = 10.0
+_SEARCH_TTL      =  5.0
 
-_browse_cache:   dict[str, tuple[float, dict]] = {}   # path -> (ts, result)
-_playlist_cache: tuple[float, dict] | None = None
-_playlist_lock = threading.Lock()
-_videos_cache:  dict[str | None, tuple[float, list]] = {}  # category -> (ts, list)
-_videos_lock   = threading.Lock()
-_featured_cache: tuple[float, list] | None = None
-_featured_lock  = threading.Lock()
+_browse_cache:     dict[str, tuple[float, dict]] = {}   # path -> (ts, result)
+_playlist_cache:   tuple[float, dict] | None = None
+_playlist_lock   = threading.Lock()
+_videos_cache:    dict[str | None, tuple[float, list]] = {}  # category -> (ts, list)
+_videos_lock     = threading.Lock()
+_featured_cache:   tuple[float, list] | None = None
+_featured_lock   = threading.Lock()
+_categories_cache: tuple[float, dict] | None = None
+_categories_lock = threading.Lock()
+_search_cache:     dict[str, tuple[float, list]] = {}   # query -> (ts, results)
+_search_lock     = threading.Lock()
 
 
 def invalidate_list_caches() -> None:
-    """Clear browse + playlist + videos + featured caches (call after library changes)."""
-    global _playlist_cache, _featured_cache
+    """Clear browse + playlist + videos + featured + categories + search caches (call after library changes)."""
+    global _playlist_cache, _featured_cache, _categories_cache
     _browse_cache.clear()
     with _playlist_lock:
         _playlist_cache = None
@@ -64,6 +70,10 @@ def invalidate_list_caches() -> None:
         _videos_cache.clear()
     with _featured_lock:
         _featured_cache = None
+    with _categories_lock:
+        _categories_cache = None
+    with _search_lock:
+        _search_cache.clear()
 
 
 # ── lifespan ──────────────────────────────────────────────────────────────────
@@ -190,11 +200,11 @@ def _lan_ip() -> str | None:
 def server_info():
     """Return LAN-accessible base URL — needed by Cast receivers (can't reach localhost)."""
     ip = _lan_ip()
-    return {
+    return JSONResponse({
         "port":    config.PORT,
         "lan_ip":  ip,
         "lan_url": f"http://{ip}:{config.PORT}" if ip else None,
-    }
+    }, headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/")
@@ -530,7 +540,14 @@ def delete_fs_entry(path: str = Query(..., min_length=1)):
 
 @app.get("/api/categories")
 def list_categories():
-    return {"categories": scanner.categories()}
+    global _categories_cache
+    now = time.monotonic()
+    with _categories_lock:
+        if _categories_cache and (now - _categories_cache[0]) < _CATEGORIES_TTL:
+            return _categories_cache[1]
+        result = {"categories": scanner.categories()}
+        _categories_cache = (now, result)
+        return result
 
 
 @app.get("/api/playlists")
@@ -687,7 +704,17 @@ def featured():
 
 @app.get("/api/videos/search")
 def search_videos(q: str = Query(..., min_length=1)):
-    results = scanner.search(q)
+    now = time.monotonic()
+    q_key = q.lower().strip()
+    with _search_lock:
+        cached = _search_cache.get(q_key)
+        if cached and (now - cached[0]) < _SEARCH_TTL:
+            results = cached[1]
+        else:
+            results = scanner.search(q_key)
+            if len(_search_cache) >= 50:
+                _search_cache.clear()
+            _search_cache[q_key] = (now, results)
     return {"query": q, "total": len(results), "videos": results}
 
 
