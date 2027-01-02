@@ -565,18 +565,48 @@ def list_playlists():
         all_vids = scanner.all_videos()
         for v in all_vids:
             by_dir[str(Path(v["path"]).parent)].append(v)
-        result = []
+        raw: list[dict] = []
         for dir_path, dir_vids in by_dir.items():
             # Only use folder-name fallback for subdirectories, not root library paths
             folder_name = None if dir_path in active_set else Path(dir_path).name
             for entry in playlist_mod.detect(dir_vids, folder_name=folder_name):
                 if entry["type"] == "playlist":
-                    result.append(entry)
-        result.sort(
-            key=lambda p: p.get("title", p.get("name", "")).lower(),
-        )
+                    raw.append(entry)
+
+        # Merge per-folder playlists that share the same normalised title.
+        # This occurs when a series is split across sub-folders (e.g. season
+        # folders): each folder's detect() produces its own entry — we want
+        # one unified playlist containing all episodes.
+        merge_groups: dict[str, list[dict]] = defaultdict(list)
+        for pl in raw:
+            merge_groups[playlist_mod.group_key(pl["title"])].append(pl)
+
+        result: list[dict] = []
+        multi_folder_keys: set[str] = set()
+        for key, pls in merge_groups.items():
+            if len(pls) == 1:
+                result.append(pls[0])
+            else:
+                multi_folder_keys.add(key)
+                merged_vids: list[dict] = []
+                for pl in pls:
+                    merged_vids.extend(pl["videos"])
+                merged_vids.sort(
+                    key=lambda v: playlist_mod._sort_key(
+                        Path(v.get("filename") or v.get("name") or "").stem
+                    )
+                )
+                best = max(pls, key=lambda p: p["video_count"])
+                result.append({**best, "videos": merged_vids, "video_count": len(merged_vids)})
+
+        result.sort(key=lambda p: p.get("title", p.get("name", "")).lower())
 
         ner = playlist_mod.detect_cross_folder(all_vids)
+        # NER surfaces cross-folder series not already caught by per-folder detection.
+        # When per-folder merging already produced a unified playlist for a title,
+        # suppress the NER duplicate so the user sees only one tile.
+        if multi_folder_keys:
+            ner = [p for p in ner if playlist_mod.group_key(p["title"]) not in multi_folder_keys]
 
         response = {"playlists": result, "ner_playlists": ner}
         _playlist_cache = (time.monotonic(), response)

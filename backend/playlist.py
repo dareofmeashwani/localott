@@ -388,6 +388,11 @@ def detect(videos: list[dict], folder_name: str | None = None) -> list[dict]:
     return result
 
 
+def group_key(s: str) -> str:
+    """Public normalisation key: case- and symbol-insensitive comparison for playlist titles."""
+    return _group_key(s.lower())
+
+
 # ── cross-folder NER detection ────────────────────────────────────────────────
 
 # Common short words that appear in almost any title — ignore as sole base token.
