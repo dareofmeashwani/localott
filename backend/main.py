@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import Cookie, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -43,22 +43,27 @@ def _active_paths() -> list[str]:
 _BROWSE_TTL    = 10.0  # seconds
 _PLAYLIST_TTL  = 10.0
 _VIDEOS_TTL    = 10.0
+_FEATURED_TTL  = 30.0
 
 _browse_cache:   dict[str, tuple[float, dict]] = {}   # path -> (ts, result)
 _playlist_cache: tuple[float, dict] | None = None
 _playlist_lock = threading.Lock()
 _videos_cache:  dict[str | None, tuple[float, list]] = {}  # category -> (ts, list)
 _videos_lock   = threading.Lock()
+_featured_cache: tuple[float, list] | None = None
+_featured_lock  = threading.Lock()
 
 
 def invalidate_list_caches() -> None:
-    """Clear browse + playlist + videos caches (call after library changes)."""
-    global _playlist_cache
+    """Clear browse + playlist + videos + featured caches (call after library changes)."""
+    global _playlist_cache, _featured_cache
     _browse_cache.clear()
     with _playlist_lock:
         _playlist_cache = None
     with _videos_lock:
         _videos_cache.clear()
+    with _featured_lock:
+        _featured_cache = None
 
 
 # ── lifespan ──────────────────────────────────────────────────────────────────
@@ -535,34 +540,30 @@ def list_playlists():
     with _playlist_lock:
         if _playlist_cache and (now - _playlist_cache[0]) < _PLAYLIST_TTL:
             return _playlist_cache[1]
+        # Hold the lock during compute — prevents concurrent cache misses from
+        # all running the expensive detect() fan-out simultaneously (stampede).
+        from collections import defaultdict
+        active_set = set(_active_paths())
+        by_dir: dict[str, list] = defaultdict(list)
+        all_vids = scanner.all_videos()
+        for v in all_vids:
+            by_dir[str(Path(v["path"]).parent)].append(v)
+        result = []
+        for dir_path, dir_vids in by_dir.items():
+            # Only use folder-name fallback for subdirectories, not root library paths
+            folder_name = None if dir_path in active_set else Path(dir_path).name
+            for entry in playlist_mod.detect(dir_vids, folder_name=folder_name):
+                if entry["type"] == "playlist":
+                    result.append(entry)
+        result.sort(
+            key=lambda p: p.get("title", p.get("name", "")).lower(),
+        )
 
-    with _playlist_lock:
-        if _playlist_cache and (now - _playlist_cache[0]) < _PLAYLIST_TTL:
-            return _playlist_cache[1]
+        ner = playlist_mod.detect_cross_folder(all_vids)
 
-    from collections import defaultdict
-    active_set = set(_active_paths())
-    by_dir: dict[str, list] = defaultdict(list)
-    all_vids = scanner.all_videos()
-    for v in all_vids:
-        by_dir[str(Path(v["path"]).parent)].append(v)
-    result = []
-    for dir_path, dir_vids in by_dir.items():
-        # Only use folder-name fallback for subdirectories, not root library paths
-        folder_name = None if dir_path in active_set else Path(dir_path).name
-        for entry in playlist_mod.detect(dir_vids, folder_name=folder_name):
-            if entry["type"] == "playlist":
-                result.append(entry)
-    result.sort(
-        key=lambda p: p.get("title", p.get("name", "")).lower(),
-    )
-
-    ner = playlist_mod.detect_cross_folder(all_vids)
-
-    response = {"playlists": result, "ner_playlists": ner}
-    with _playlist_lock:
-        _playlist_cache = (now, response)
-    return response
+        response = {"playlists": result, "ner_playlists": ner}
+        _playlist_cache = (time.monotonic(), response)
+        return response
 
 
 # ── user playlists ─────────────────────────────────────────────────────────────
@@ -672,8 +673,16 @@ def list_videos(
 
 @app.get("/api/videos/featured")
 def featured():
-    all_v = sorted(scanner.all_videos(), key=lambda v: v.get("mtime", 0), reverse=True)
-    return {"videos": all_v[:8]}
+    global _featured_cache
+    now = time.time()
+    with _featured_lock:
+        if _featured_cache and (now - _featured_cache[0]) < _FEATURED_TTL:
+            videos = _featured_cache[1]
+        else:
+            videos = sorted(scanner.all_videos(), key=lambda v: v.get("mtime", 0), reverse=True)[:8]
+            _featured_cache = (now, videos)
+    return JSONResponse({"videos": videos},
+                        headers={"Cache-Control": f"public, max-age={int(_FEATURED_TTL)}"})
 
 
 @app.get("/api/videos/search")
@@ -696,7 +705,8 @@ def get_video(video_id: str):
         others = [v for v in scanner.all_videos() if v["id"] not in seen]
         related_pool += random.sample(others, min(6 - len(related_pool), len(others)))
     related = random.sample(related_pool, min(6, len(related_pool)))
-    return {"video": video, "related": related}
+    return JSONResponse({"video": video, "related": related},
+                        headers={"Cache-Control": "public, max-age=30"})
 
 
 @app.get("/api/videos/{video_id}/download")
@@ -837,7 +847,7 @@ async def hls_playlist(video_id: str, variant: str):
         transcode.parse_variant(variant)
     except ValueError:
         raise HTTPException(400, "Bad variant")
-    body = transcode.playlist(video_id, variant)
+    body = await run_in_threadpool(transcode.playlist, video_id, variant)
     return Response(
         body,
         media_type="application/vnd.apple.mpegurl",
@@ -878,7 +888,7 @@ async def external_subtitle(video_id: str, n: int):
     except Exception as exc:
         raise HTTPException(500, f"external subtitle failed: {exc}")
     return FileResponse(str(path), media_type="text/vtt",
-                        headers={"Cache-Control": "no-cache"})
+                        headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.delete("/api/transcode-cache")
@@ -1002,7 +1012,9 @@ def continue_watching(vk_profile: str | None = Cookie(default=None)):
         if video:
             progress = {k: v for k, v in item.items() if k != "video_id"}
             result.append({**video, "progress": progress})
-    return {"items": result}
+    return JSONResponse({"items": result},
+                        headers={"Cache-Control": "private, max-age=10",
+                                 "Vary": "Cookie"})
 
 
 # ── watchlist ─────────────────────────────────────────────────────────────────

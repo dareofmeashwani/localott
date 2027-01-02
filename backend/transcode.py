@@ -478,10 +478,11 @@ def probe(video_id: str) -> dict:
     if not video:
         raise FileNotFoundError("video not found")
     path = video["path"]
-    try:
-        mtime = os.path.getmtime(path)
-    except OSError:
-        mtime = 0
+    # Use the mtime already stored in the scanner entry — avoids a stat syscall
+    # on every cache-hit call (segment requests every 4s on active streams).
+    # The scanner updates mtime on rescan and after pretranscode, so this stays
+    # accurate. Fall back to os.path.getmtime only on cache miss.
+    mtime = video.get("mtime", 0)
 
     with _probe_lock:
         cached = _probe_cache.get(video_id)
