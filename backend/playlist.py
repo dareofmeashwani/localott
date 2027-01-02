@@ -146,6 +146,13 @@ def _has_leading_num(stem: str) -> bool:
 
 # ── normalisation for prefix-grouping (phase 3) ───────────────────────────────
 
+def _group_key(s: str) -> str:
+    """Strip non-alphanumeric characters (except spaces) for symbol- and
+    case-insensitive key comparison.  Input is assumed already lowercase."""
+    s = re.sub(r'[^a-z0-9 ]', '', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
 def _normalize(stem: str) -> str:
     """
     Strip sequence markers, quality tags, and standalone digits to produce
@@ -157,7 +164,8 @@ def _normalize(stem: str) -> str:
         clean = pat.sub(' ', clean)
     # Remove standalone numbers (not embedded in a word like "h264")
     clean = re.sub(r'(?<![a-z])\d+(?![a-z])', ' ', clean)
-    return re.sub(r'\s+', ' ', clean).strip()
+    clean = re.sub(r'\s+', ' ', clean).strip()
+    return _group_key(clean)
 
 
 # ── sort key ─────────────────────────────────────────────────────────────────
@@ -233,7 +241,7 @@ def _sequence_group(
         stem = Path(v.get("filename") or v.get("name") or "").stem
         base, has_seq = _extract_base(stem)
         if has_seq:
-            groups.setdefault(base, []).append(v)
+            groups.setdefault(_group_key(base), []).append(v)
         else:
             ungrouped.append(v)
 
@@ -415,8 +423,9 @@ def detect_cross_folder(all_videos: list[dict]) -> list[dict]:
         if not meaningful:
             continue
         dir_path = str(Path(v["path"]).parent)
-        groups[base].append(v)
-        dirs[base].add(dir_path)
+        key = _group_key(base)
+        groups[key].append(v)
+        dirs[key].add(dir_path)
 
     result = []
     for base, videos in groups.items():
