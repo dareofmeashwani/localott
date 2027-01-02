@@ -673,7 +673,22 @@ def _build_segment_cmd(ff: str, path: str, info: dict, n: int,
     # for certain container+codec combinations, causing the keyframe-to-
     # segstart frames to leak into the output and appear as "end of previous
     # segment repeating at start of next segment".
-    cmd += ["-accurate_seek", "-ss", str(segstart), "-i", path, "-t", str(SEG_SECONDS)]
+    #
+    # seg_t: trim every NON-final segment by half a frame. A full SEG_SECONDS
+    # window is closed on both ends, so the frame whose PTS lands exactly on the
+    # boundary (n+1)*SEG_SECONDS is emitted twice — as the last (encoder-flushed)
+    # frame of segment n AND as the first (seek-point) frame of segment n+1 — so
+    # it plays twice: the one-frame repeat seen as an overlapping flicker at
+    # every boundary on on-demand-transcoded videos. Cutting half a frame early
+    # hands that boundary frame solely to the next segment. It is imperceptible
+    # and leaves no gap — the next segment resumes exactly one frame interval
+    # later, which is normal cadence. The final segment is left untrimmed (no
+    # successor to collide with, and we keep its last frame).
+    fps      = (info.get("video") or {}).get("fps") or 24.0
+    duration = info.get("duration") or 0.0
+    is_final = duration > 0 and (segstart + SEG_SECONDS) >= duration
+    seg_t    = SEG_SECONDS if is_final else SEG_SECONDS - 0.5 / fps
+    cmd += ["-accurate_seek", "-ss", str(segstart), "-i", path, "-t", f"{seg_t:.6f}"]
 
     if use_copy:
         # Remux: copy video bitstream directly, no decode/encode — 10-50× faster.
