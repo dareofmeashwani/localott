@@ -99,6 +99,7 @@ export default function Watch() {
 
   // Load video metadata
   useEffect(() => {
+    let cancelled = false
     setLoading(true)
     setResumePos(null)
     setCountdown(null)
@@ -108,22 +109,28 @@ export default function Watch() {
     setStillWatching(null)
     setSwCountdown(null)
     lastActivityRef.current = Date.now()
-    api.getVideo(id).then(setData).catch(console.error).finally(() => setLoading(false))
+    api.getVideo(id)
+      .then(d => { if (!cancelled) setData(d) })
+      .catch(console.error)
+      .finally(() => { if (!cancelled) setLoading(false) })
     // Scroll the active playlist item into view
     setTimeout(() => {
       trayRef.current?.querySelector('[data-active="true"]')
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
     }, 200)
+    return () => { cancelled = true }
   }, [id])
 
   // Decide direct-play vs transcode and load track/subtitle lists
   useEffect(() => {
+    let cancelled = false
     setInfo(null)
     setAudioIdx(0)
     setBurnIdx(null)
     setQHeight(null)
     setTracksOpen(false)
     api.getStreamInfo(id).then(i => {
+      if (cancelled) return
       setInfo(i)
       if (i.mode === 'hls' && i.default_variant) {
         const m = /^a(\d+)-s(none|burn\d+)$/.exec(i.default_variant)
@@ -133,18 +140,22 @@ export default function Watch() {
         }
       }
     }).catch(console.error)
+    return () => { cancelled = true }
   }, [id])
 
   // Load progress & watchlist once video is ready
   useEffect(() => {
     if (!profile || !data) return
+    let cancelled = false
     api.getVideoStatus(id).then(res => {
+      if (cancelled) return
       const p = res.progress
       if (p && p.position > 5 && !p.completed) {
         setResumePos(p.position)
         setCountdown(5)
       }
     }).catch(console.error)
+    return () => { cancelled = true }
   }, [id, profile, data])
 
   // Countdown timer — auto-resume when it hits 0

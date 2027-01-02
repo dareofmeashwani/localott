@@ -2,8 +2,8 @@
 Scheduled background transcoder.
 
 Worker thread runs continuously when active. A separate scheduler thread
-starts the worker at WINDOW_START (1 AM) if not already running, and stops
-it at WINDOW_END (6 AM) regardless.
+starts the worker at WINDOW_START_H:WINDOW_START_M (7:30 AM) if not already running, and stops
+it at WINDOW_END_H:WINDOW_END_M (12:30 PM) regardless.
 
 Manual control:
   start() — start immediately at any time; ignored if already running
@@ -39,8 +39,8 @@ import transcode
 import user_playlists
 
 # ── schedule (24-hour clock, local time) ──────────────────────────────────────
-WINDOW_START = 1    # 1 AM  — scheduler auto-starts worker if not running
-WINDOW_END   = 6    # 6 AM  — scheduler always stops worker
+WINDOW_START_H, WINDOW_START_M = 7, 30   # 7:30 AM — scheduler auto-starts worker
+WINDOW_END_H,   WINDOW_END_M   = 12, 30  # 12:30 PM — scheduler always stops worker
 
 # ── state ─────────────────────────────────────────────────────────────────────
 _STATE_FILE = paths.data_root() / "data" / "pretranscode_state.json"
@@ -385,7 +385,7 @@ def _loop() -> None:
 # ── scheduler loop ────────────────────────────────────────────────────────────
 
 def _scheduler_loop() -> None:
-    """Fires scheduled start (1 AM) and stop (6 AM) once per day."""
+    """Fires scheduled start (7:30 AM) and stop (12:30 PM) once per day."""
     last_start_date: datetime.date | None = None
     last_stop_date:  datetime.date | None = None
 
@@ -393,13 +393,15 @@ def _scheduler_loop() -> None:
         now   = datetime.datetime.now()
         today = now.date()
 
-        # 1 AM — start worker if not already running
-        if now.hour == WINDOW_START and now.minute < 2 and last_start_date != today:
+        # 7:30 AM — start worker if not already running
+        if (now.hour == WINDOW_START_H and now.minute == WINDOW_START_M
+                and last_start_date != today):
             last_start_date = today
             _do_start(manual=False)
 
-        # 6 AM — stop worker regardless of how it was started
-        if now.hour == WINDOW_END and now.minute < 2 and last_stop_date != today:
+        # 12:30 PM — stop worker regardless of how it was started
+        if (now.hour == WINDOW_END_H and now.minute == WINDOW_END_M
+                and last_stop_date != today):
             last_stop_date = today
             _do_stop(source="schedule")
 
@@ -449,8 +451,8 @@ def startup() -> None:
     _sched_thread = threading.Thread(target=_scheduler_loop, daemon=True,
                                      name="pretranscode-sched")
     _sched_thread.start()
-    print(f"[pretranscode] Scheduler active — starts {WINDOW_START:02d}:00, "
-          f"stops {WINDOW_END:02d}:00 (local time)")
+    print(f"[pretranscode] Scheduler active — starts {WINDOW_START_H:02d}:{WINDOW_START_M:02d}, "
+          f"stops {WINDOW_END_H:02d}:{WINDOW_END_M:02d} (local time)")
 
 
 def shutdown() -> None:
@@ -468,7 +470,7 @@ def status() -> dict:
     return {
         "running":          running,
         "manual":           _force_event.is_set(),
-        "schedule":         f"{WINDOW_START:02d}:00 start / {WINDOW_END:02d}:00 stop",
+        "schedule":         f"{WINDOW_START_H:02d}:{WINDOW_START_M:02d} start / {WINDOW_END_H:02d}:{WINDOW_END_M:02d} stop",
         "current":          cur,
         "pending_count":    len(pending),
         "pending":          [{"id": v["id"], "title": v.get("title"), "size_mb": v.get("size_mb")}
